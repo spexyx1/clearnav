@@ -69,7 +69,7 @@ export default function AllocationTab({ tenantId, fundId, holdings, strategies, 
     <div className="space-y-4">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Stat icon={Layers} label="Holdings" value={String(holdings.length)} note={asOf ? `Latest month ending ${asOf}` : 'No holdings yet'} />
-        <Stat icon={Wallet} label="Holdings value" value={money(totalValue)} note="Excludes cash; cash is added in the next stage" />
+        <Stat icon={Wallet} label="Holdings value" value={money(totalValue)} note="Cash and fund value are on Allocation & exposure" />
         <Stat icon={PieChart} label="Still to split" value={String(unsplit)} note={unsplit ? 'Shown in the Unallocated bucket' : 'Every holding is split'} warn={unsplit > 0} />
         <Stat icon={AlertTriangle} label="Needs fixing" value={String(issues)} note={issues ? 'Over-allocated or no longer held' : 'No problems found'} warn={issues > 0} />
       </div>

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, History, KeyRound, Loader2, Lock, PieChart, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { AlertCircle, CheckCircle2, History, KeyRound, LineChart, Loader2, Lock, PieChart, RefreshCw, Scale, SlidersHorizontal } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import { useAuth } from '../../../lib/auth';
 import { useTenantId } from '../../../lib/useTenantId';
-import { loadFundData, valueFund } from '../../../lib/fundValuation';
+import { loadFundData, valueFund, type ClassValuation } from '../../../lib/fundValuation';
+import { fundMonths } from '../../../lib/portfolioReturns';
+import { fundBalance } from '../../../lib/exposure';
 import { fundHoldings, loadAccess, loadAnalyticsSetup, type Access, type FundHolding } from '../../../lib/analytics';
 import { FundSelect, PageHeader, useFunds } from '../history/useFunds';
 import TenantNotice from '../TenantNotice';
@@ -11,18 +13,22 @@ import AllocationTab from './AllocationTab';
 import SettingsTab from './SettingsTab';
 import PermissionsTab from './PermissionsTab';
 import AuditTab from './AuditTab';
+import PerformanceTab from './PerformanceTab';
+import ExposureTab from './ExposureTab';
 
-type Tab = 'allocation' | 'settings' | 'access' | 'history';
+type Tab = 'performance' | 'exposure' | 'allocation' | 'settings' | 'access' | 'history';
 type Setup = Awaited<ReturnType<typeof loadAnalyticsSetup>>;
 
 export default function PortfolioAnalytics() {
   const { user } = useAuth();
   const { tenantId, state: tenantState, retry } = useTenantId();
   const { funds, fundId, setFundId, error: fundsError } = useFunds(tenantId);
-  const [tab, setTab] = useState<Tab>('allocation');
+  const [tab, setTab] = useState<Tab>('performance');
   const [access, setAccess] = useState<Access | null>(null);
   const [setup, setSetup] = useState<Setup | null>(null);
   const [holdings, setHoldings] = useState<FundHolding[]>([]);
+  const [valuations, setValuations] = useState<ClassValuation[]>([]);
+  const [currency, setCurrency] = useState('USD');
   const [names, setNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -42,14 +48,18 @@ export default function PortfolioAnalytics() {
     try {
       const a = await loadAccess(tenantId, fundId);
       setAccess(a);
-      if (!a.isAdmin && !a.permissions.includes('view_analytics')) { setSetup(null); setHoldings([]); return; }
-      const [s, d, staff] = await Promise.all([
+      if (!a.isAdmin && !a.permissions.includes('view_analytics')) { setSetup(null); setHoldings([]); setValuations([]); return; }
+      const [s, d, staff, fund] = await Promise.all([
         loadAnalyticsSetup(fundId),
         loadFundData(fundId),
         supabase.from('staff_accounts').select('auth_user_id, full_name, email').eq('tenant_id', tenantId).not('auth_user_id', 'is', null),
+        supabase.from('funds').select('base_currency').eq('id', fundId).maybeSingle(),
       ]);
+      const v = valueFund(d);
       setSetup(s);
-      setHoldings(fundHoldings(valueFund(d)));
+      setValuations(v);
+      setHoldings(fundHoldings(v));
+      setCurrency(fund.data?.base_currency || 'USD');
       setNames(Object.fromEntries((staff.data ?? []).map((p) => [p.auth_user_id, p.full_name || p.email])));
     } catch (e) {
       console.error('portfolio analytics load failed', e);
@@ -66,7 +76,12 @@ export default function PortfolioAnalytics() {
     try { await refreshSetup(); } catch (e) { console.error('analytics refresh failed', e); setError('Saved, but the screen could not refresh. Please reload.'); }
   };
 
+  const months = useMemo(() => fundMonths(valuations), [valuations]);
+  const balance = useMemo(() => fundBalance(valuations), [valuations]);
+
   const tabs = useMemo(() => [
+    { id: 'performance' as const, label: 'Performance', icon: LineChart },
+    { id: 'exposure' as const, label: 'Allocation & exposure', icon: Scale },
     { id: 'allocation' as const, label: 'Strategies & splits', icon: PieChart },
     { id: 'settings' as const, label: 'Settings', icon: SlidersHorizontal },
     ...(access?.isAdmin ? [{ id: 'access' as const, label: 'Team access', icon: KeyRound }] : []),
@@ -77,7 +92,7 @@ export default function PortfolioAnalytics() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Portfolio" strong="Analytics" intro="Split holdings into strategies, set the limits your rules check against, and control who on your team can see and change them.">
+      <PageHeader title="Portfolio" strong="Analytics" intro="Returns, allocation and exposure for each fund, worked out from your Interactive Brokers statements, plus the strategy splits, limits and team access behind them.">
         <FundSelect funds={funds} value={fundId} onChange={(id) => { setFundId(id); setMessage(''); }} />
         <button onClick={load} disabled={loading} title="Reload" aria-label="Reload" className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition">
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -112,6 +127,12 @@ export default function PortfolioAnalytics() {
             ))}
           </div>
           <div key={`${tab}-${fundId}`} className="animate-fadeIn">
+            {tab === 'performance' && (
+              <PerformanceTab months={months} fiscalStart={setup.settings?.fiscal_year_start_month ?? 7} currency={currency} settingsCurrency={setup.settings?.base_currency ?? currency} />
+            )}
+            {tab === 'exposure' && (
+              <ExposureTab holdings={holdings} balance={balance} allocations={setup.allocations} strategies={setup.strategies} groupings={setup.groupings} currency={currency} />
+            )}
             {tab === 'allocation' && (
               <AllocationTab tenantId={tenantId} fundId={fundId} holdings={holdings} strategies={setup.strategies}
                 allocations={setup.allocations} groupings={setup.groupings} canEdit={can('edit_allocations')} onChanged={changed} />
