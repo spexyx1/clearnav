@@ -31,6 +31,7 @@ export interface ItemRow {
   asset_category: string | null;
   currency?: string | null;
   notes?: string | null;
+  realized_pl?: number | null;
 }
 
 export interface PriceMark {
@@ -863,7 +864,7 @@ export async function loadFundData(fundId: string): Promise<FundData> {
   const fund = fundRes.data;
   const openings = openRes.data ?? [];
   const items = (await fetchAllIn(uploads.map((u) => u.id as string), (chunk) => supabase.from('trade_upload_items')
-    .select('id, upload_id, trade_date, instrument, direction, quantity, price, fees, proceeds, multiplier, asset_category, currency, notes')
+    .select('id, upload_id, trade_date, instrument, direction, quantity, price, fees, proceeds, multiplier, asset_category, currency, notes, realized_pl')
     .in('upload_id', chunk).order('id'))) as ItemRow[];
 
   const dealing: OfficialDealing = {

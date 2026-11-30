@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, History, KeyRound, LineChart, Loader2, Lock, PieChart, RefreshCw, Scale, SlidersHorizontal } from 'lucide-react';
+import { AlertCircle, CheckCircle2, History, KeyRound, Layers, LineChart, Loader2, Lock, PieChart, RefreshCw, Scale, SlidersHorizontal } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import { useAuth } from '../../../lib/auth';
 import { useTenantId } from '../../../lib/useTenantId';
-import { loadFundData, valueFund, type ClassValuation } from '../../../lib/fundValuation';
+import { loadFundData, valueFund, type ClassValuation, type FundData } from '../../../lib/fundValuation';
+import { buildLots, loadLotPicks, type LotPick } from '../../../lib/lots';
 import { fundMonths } from '../../../lib/portfolioReturns';
 import { fundBalance } from '../../../lib/exposure';
 import { fundHoldings, loadAccess, loadAnalyticsSetup, type Access, type FundHolding } from '../../../lib/analytics';
@@ -15,8 +16,9 @@ import PermissionsTab from './PermissionsTab';
 import AuditTab from './AuditTab';
 import PerformanceTab from './PerformanceTab';
 import ExposureTab from './ExposureTab';
+import GainsTab from './GainsTab';
 
-type Tab = 'performance' | 'exposure' | 'allocation' | 'settings' | 'access' | 'history';
+type Tab = 'performance' | 'gains' | 'exposure' | 'allocation' | 'settings' | 'access' | 'history';
 type Setup = Awaited<ReturnType<typeof loadAnalyticsSetup>>;
 
 export default function PortfolioAnalytics() {
@@ -28,6 +30,8 @@ export default function PortfolioAnalytics() {
   const [setup, setSetup] = useState<Setup | null>(null);
   const [holdings, setHoldings] = useState<FundHolding[]>([]);
   const [valuations, setValuations] = useState<ClassValuation[]>([]);
+  const [fundData, setFundData] = useState<FundData | null>(null);
+  const [picks, setPicks] = useState<LotPick[]>([]);
   const [currency, setCurrency] = useState('USD');
   const [names, setNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
@@ -48,15 +52,18 @@ export default function PortfolioAnalytics() {
     try {
       const a = await loadAccess(tenantId, fundId);
       setAccess(a);
-      if (!a.isAdmin && !a.permissions.includes('view_analytics')) { setSetup(null); setHoldings([]); setValuations([]); return; }
-      const [s, d, staff, fund] = await Promise.all([
+      if (!a.isAdmin && !a.permissions.includes('view_analytics')) { setSetup(null); setHoldings([]); setValuations([]); setFundData(null); setPicks([]); return; }
+      const [s, d, staff, fund, p] = await Promise.all([
         loadAnalyticsSetup(fundId),
         loadFundData(fundId),
         supabase.from('staff_accounts').select('auth_user_id, full_name, email').eq('tenant_id', tenantId).not('auth_user_id', 'is', null),
         supabase.from('funds').select('base_currency').eq('id', fundId).maybeSingle(),
+        loadLotPicks(fundId),
       ]);
       const v = valueFund(d);
       setSetup(s);
+      setFundData(d);
+      setPicks(p);
       setValuations(v);
       setHoldings(fundHoldings(v));
       setCurrency(fund.data?.base_currency || 'USD');
@@ -78,9 +85,18 @@ export default function PortfolioAnalytics() {
 
   const months = useMemo(() => fundMonths(valuations), [valuations]);
   const balance = useMemo(() => fundBalance(valuations), [valuations]);
+  const lotMethod = setup?.settings?.lot_method ?? 'FIFO';
+  const book = useMemo(() => (fundData ? buildLots(fundData, valuations, lotMethod, picks) : null), [fundData, valuations, lotMethod, picks]);
+
+  const picksChanged = async (msg: string) => {
+    setMessage(msg);
+    if (!fundId) return;
+    try { setPicks(await loadLotPicks(fundId)); } catch (e) { console.error('lot picks refresh failed', e); setError('Saved, but the screen could not refresh. Please reload.'); }
+  };
 
   const tabs = useMemo(() => [
     { id: 'performance' as const, label: 'Performance', icon: LineChart },
+    { id: 'gains' as const, label: 'Gains & lots', icon: Layers },
     { id: 'exposure' as const, label: 'Allocation & exposure', icon: Scale },
     { id: 'allocation' as const, label: 'Strategies & splits', icon: PieChart },
     { id: 'settings' as const, label: 'Settings', icon: SlidersHorizontal },
@@ -92,7 +108,7 @@ export default function PortfolioAnalytics() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Portfolio" strong="Analytics" intro="Returns, allocation and exposure for each fund, worked out from your Interactive Brokers statements, plus the strategy splits, limits and team access behind them.">
+      <PageHeader title="Portfolio" strong="Analytics" intro="Returns, gains, allocation and exposure for each fund, worked out from your Interactive Brokers statements, plus the strategy splits, limits and team access behind them.">
         <FundSelect funds={funds} value={fundId} onChange={(id) => { setFundId(id); setMessage(''); }} />
         <button onClick={load} disabled={loading} title="Reload" aria-label="Reload" className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition">
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -129,6 +145,10 @@ export default function PortfolioAnalytics() {
           <div key={`${tab}-${fundId}`} className="animate-fadeIn">
             {tab === 'performance' && (
               <PerformanceTab months={months} fiscalStart={setup.settings?.fiscal_year_start_month ?? 7} currency={currency} settingsCurrency={setup.settings?.base_currency ?? currency} />
+            )}
+            {tab === 'gains' && book && (
+              <GainsTab book={book} months={months} fiscalStart={setup.settings?.fiscal_year_start_month ?? 7} currency={currency}
+                canEdit={can('edit_allocations')} tenantId={tenantId} fundId={fundId} picks={picks} onPicksChanged={picksChanged} />
             )}
             {tab === 'exposure' && (
               <ExposureTab holdings={holdings} balance={balance} allocations={setup.allocations} strategies={setup.strategies} groupings={setup.groupings} currency={currency} />
