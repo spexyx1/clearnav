@@ -3,7 +3,7 @@ import { BarChart3, Building2, Layers, Wallet, TrendingUp, ArrowRightLeft, Bell,
 import { useTranslation } from 'react-i18next';
 import { supabase } from '../../lib/supabase';
 
-export type TabType = 'dashboard' | 'funds' | 'classes' | 'accounts' | 'nav' | 'transactions' | 'trade_upload' | 'fund_value' | 'capital_calls' | 'distributions' | 'redemptions' | 'fees' | 'invoices' | 'statements' | 'performance' | 'reports' | 'waterfall' | 'tax_docs' | 'carried_interest' | 'side_pockets' | 'exchange' | 'contacts' | 'onboarding' | 'clients' | 'lead_sourcing' | 'communications' | 'newsletters' | 'email' | 'community' | 'tasks' | 'analytics' | 'staff' | 'compliance' | 'users' | 'whitelabel' | 'ai_agents' | 'voice_setup' | 'voice_live' | 'voice_dialer' | 'voice_analytics' | 'business_phone' | 'blog' | 'testimonials' | 'faq' | 'forms' | 'scheduler' | 'subscribers' | 'invitation_templates' | 'email_templates' | 'account_settings' | 'vault_docs' | 'accounting' | 'regulatory_tax' | 'ai_agent_config' | 'ai_conversations' | 'security';
+export type TabType = 'dashboard' | 'funds' | 'classes' | 'accounts' | 'nav' | 'transactions' | 'trade_upload' | 'fund_value' | 'portfolio_analytics' | 'capital_calls' | 'distributions' | 'redemptions' | 'fees' | 'invoices' | 'statements' | 'performance' | 'reports' | 'waterfall' | 'tax_docs' | 'carried_interest' | 'side_pockets' | 'exchange' | 'contacts' | 'onboarding' | 'clients' | 'lead_sourcing' | 'communications' | 'newsletters' | 'email' | 'community' | 'tasks' | 'analytics' | 'staff' | 'compliance' | 'users' | 'whitelabel' | 'ai_agents' | 'voice_setup' | 'voice_live' | 'voice_dialer' | 'voice_analytics' | 'business_phone' | 'blog' | 'testimonials' | 'faq' | 'forms' | 'scheduler' | 'subscribers' | 'invitation_templates' | 'email_templates' | 'account_settings' | 'vault_docs' | 'accounting' | 'regulatory_tax' | 'ai_agent_config' | 'ai_conversations' | 'security';
 
 interface NavItem {
   id: TabType;
@@ -109,6 +109,7 @@ export default function ManagerSidebar({ activeTab, onTabChange, isTenantAdmin, 
         { id: 'transactions', label: t('nav.transactions'), icon: ArrowRightLeft },
         { id: 'trade_upload' as TabType, label: 'IBKR Records', icon: ArrowRightLeft },
         { id: 'fund_value' as TabType, label: 'Fund Value', icon: LineChart },
+        { id: 'portfolio_analytics' as TabType, label: 'Portfolio Analytics', icon: Target },
       ],
     },
     {

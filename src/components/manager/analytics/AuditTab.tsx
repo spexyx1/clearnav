@@ -1,0 +1,83 @@
+import { useEffect, useState } from 'react';
+import { History } from 'lucide-react';
+import { supabase } from '../../../lib/supabase';
+import { PERMISSIONS, type AuditEntry, type Strategy } from '../../../lib/analytics';
+import { formatDateTime } from '../../../lib/format';
+import { Empty, Pill, Section, Warning } from '../onboarding/ui';
+
+const ENTITY: Record<string, string> = {
+  analytics_permissions: 'Access',
+  analytics_settings: 'Settings',
+  analytics_strategies: 'Strategy',
+  holding_strategy_allocations: 'Strategy split',
+  holding_groupings: 'Holding tags',
+};
+const FIELD: Record<string, string> = {
+  base_currency: 'Reporting currency', fiscal_year_start_month: 'Financial year start', lot_method: 'Cost method',
+  borrowing_limit_pct: 'Borrowing limit %', concentration_limit_pct: 'Concentration limit %', four_eyes: 'Second approval',
+  benchmark_symbol: 'Benchmark', name: 'Name', description: 'Description', target_weight_pct: 'Target %', status: 'Status',
+  quantity: 'Quantity', unit_cost: 'Unit cost', asset_class: 'Asset class', risk_level: 'Risk level', investment_type: 'Investment type',
+  permission: 'Permission', fund_id: 'Fund',
+};
+const SKIP = new Set(['id', 'tenant_id', 'updated_at', 'updated_by', 'created_at', 'granted_at', 'granted_by', 'is_default', 'sort_order']);
+const PERM_LABEL = Object.fromEntries(PERMISSIONS.map((p) => [p.key, p.label]));
+const show = (v: unknown) => (v === null || v === undefined || v === '' ? 'blank' : typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v));
+
+export default function AuditTab({ tenantId, fundId, strategies, names }: { tenantId: string; fundId: string; strategies: Strategy[]; names: Record<string, string> }) {
+  const [rows, setRows] = useState<AuditEntry[] | null>(null);
+  const [error, setError] = useState('');
+  const strategyName = Object.fromEntries(strategies.map((s) => [s.id, s.name]));
+
+  useEffect(() => {
+    setRows(null);
+    supabase.from('analytics_audit_log').select('id, fund_id, actor, action, entity, before, after, created_at')
+      .eq('tenant_id', tenantId).or(`fund_id.eq.${fundId},fund_id.is.null`).order('created_at', { ascending: false }).limit(200)
+      .then(({ data, error: e }) => {
+        if (e) { setError('Could not load the change history. Please try again.'); setRows([]); return; }
+        setRows((data ?? []) as AuditEntry[]);
+      });
+  }, [tenantId, fundId]);
+
+  function describe(r: AuditEntry) {
+    const row = (r.after ?? r.before ?? {}) as Record<string, unknown>;
+    const subject = r.entity === 'analytics_permissions'
+      ? `${PERM_LABEL[String(row.permission)] ?? row.permission} for ${names[String(row.user_id)] ?? 'a team member'}${row.fund_id ? '' : ' (all funds)'}`
+      : r.entity === 'holding_strategy_allocations' ? `${row.symbol} in ${strategyName[String(row.strategy_id)] ?? 'a strategy'}`
+      : r.entity === 'holding_groupings' ? String(row.symbol)
+      : r.entity === 'analytics_strategies' ? String(row.name) : '';
+    const verb = r.entity === 'analytics_permissions'
+      ? r.action === 'insert' ? 'Granted' : r.action === 'delete' ? 'Removed' : 'Changed'
+      : r.action === 'insert' ? 'Added' : r.action === 'delete' ? 'Removed' : 'Changed';
+    const changes = r.action === 'update' && r.before && r.after
+      ? Object.keys(r.after).filter((k) => !SKIP.has(k) && JSON.stringify(r.after?.[k]) !== JSON.stringify(r.before?.[k]))
+        .map((k) => `${FIELD[k] ?? k}: ${show(r.before?.[k])} → ${show(r.after?.[k])}`)
+      : r.action === 'insert' && r.entity === 'holding_strategy_allocations' ? [`Quantity: ${show(row.quantity)}`] : [];
+    return { title: `${verb} ${subject}`.trim(), changes };
+  }
+
+  return (
+    <Section title="Change history" hint="Every change to access, settings, strategies and splits, newest first. Entries cannot be edited or deleted.">
+      {error && <div className="px-5 pb-3"><Warning>{error}</Warning></div>}
+      {rows === null ? <Empty>Loading...</Empty> : !rows.length ? <Empty>No changes recorded yet.</Empty> : (
+        <ol className="relative px-5 pb-5">
+          {rows.map((r) => {
+            const d = describe(r);
+            return (
+              <li key={r.id} className="relative pl-7 pb-4 border-l border-slate-700/70 last:border-transparent">
+                <span className="absolute -left-[9px] top-0.5 w-[18px] h-[18px] rounded-full bg-slate-900 border border-slate-600 flex items-center justify-center">
+                  <History className="w-2.5 h-2.5 text-slate-400" />
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Pill tone={r.action === 'delete' ? 'red' : r.action === 'insert' ? 'green' : 'cyan'}>{ENTITY[r.entity] ?? r.entity}</Pill>
+                  <span className="text-sm text-white">{d.title}</span>
+                </div>
+                {d.changes.length > 0 && <ul className="mt-1 text-xs text-slate-400 space-y-0.5">{d.changes.map((c) => <li key={c}>{c}</li>)}</ul>}
+                <p className="text-xs text-slate-500 mt-1">{r.actor ? names[r.actor] ?? 'Team member' : 'System'} · {formatDateTime(r.created_at)}</p>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </Section>
+  );
+}

@@ -64,6 +64,7 @@ const BusinessPhone = lazy(() => import('./manager/phone/BusinessPhone'));
 const LeadSourcing = lazy(() => import('./manager/LeadSourcing'));
 const TradeUpload = lazy(() => import('./manager/TradeUpload'));
 const FundValue = lazy(() => import('./manager/FundValue'));
+const PortfolioAnalytics = lazy(() => import('./manager/analytics/PortfolioAnalytics'));
 const OperatorDashboard = lazy(() => import('./manager/OperatorDashboard'));
 const AccountingIntegrations = lazy(() => import('./manager/AccountingIntegrations'));
 const RegulatoryTaxCenter = lazy(() => import('./manager/RegulatoryTaxCenter'));
@@ -219,6 +220,7 @@ export default function ManagerPortal() {
                 {activeTab === 'lead_sourcing' && <LeadSourcing />}
                 {activeTab === 'trade_upload' && <TradeUpload />}
                 {activeTab === 'fund_value' && <FundValue />}
+                {activeTab === 'portfolio_analytics' && <PortfolioAnalytics />}
                 {activeTab === 'accounting' && <LightPanel><AccountingIntegrations /></LightPanel>}
                 {activeTab === 'regulatory_tax' && <RegulatoryTaxCenter />}
                 {activeTab === 'ai_agent_config' && <LightPanel><AIAgentConfig /></LightPanel>}
