@@ -5,6 +5,7 @@ import { useAuth } from '../../../lib/auth';
 import { useTenantId } from '../../../lib/useTenantId';
 import { loadFundData, valueFund, type ClassValuation, type FundData } from '../../../lib/fundValuation';
 import { buildLots, loadLotPicks, type LotPick } from '../../../lib/lots';
+import { benchmarkDates, loadBenchmark, type BenchmarkState } from '../../../lib/benchmark';
 import { fundMonths } from '../../../lib/portfolioReturns';
 import { fundBalance } from '../../../lib/exposure';
 import { fundHoldings, loadAccess, loadAnalyticsSetup, type Access, type FundHolding } from '../../../lib/analytics';
@@ -88,6 +89,22 @@ export default function PortfolioAnalytics() {
   const lotMethod = setup?.settings?.lot_method ?? 'FIFO';
   const book = useMemo(() => (fundData ? buildLots(fundData, valuations, lotMethod, picks) : null), [fundData, valuations, lotMethod, picks]);
 
+  const benchTicker = setup?.settings?.benchmark_symbol?.trim() || '';
+  const benchDatesKey = useMemo(() => benchmarkDates(months).join(','), [months]);
+  const [benchmark, setBenchmark] = useState<BenchmarkState>({ status: 'off' });
+  useEffect(() => {
+    if (!benchTicker || !benchDatesKey) { setBenchmark({ status: 'off' }); return; }
+    let live = true;
+    setBenchmark({ status: 'loading', ticker: benchTicker });
+    loadBenchmark(benchTicker, benchDatesKey.split(','))
+      .then((series) => { if (live) setBenchmark({ status: 'ready', series }); })
+      .catch((e) => {
+        console.error('benchmark load failed', e);
+        if (live) setBenchmark({ status: 'error', ticker: benchTicker, message: e instanceof Error ? e.message : 'The benchmark could not be looked up.' });
+      });
+    return () => { live = false; };
+  }, [benchTicker, benchDatesKey]);
+
   const picksChanged = async (msg: string) => {
     setMessage(msg);
     if (!fundId) return;
@@ -144,7 +161,7 @@ export default function PortfolioAnalytics() {
           </div>
           <div key={`${tab}-${fundId}`} className="animate-fadeIn">
             {tab === 'performance' && (
-              <PerformanceTab months={months} fiscalStart={setup.settings?.fiscal_year_start_month ?? 7} currency={currency} settingsCurrency={setup.settings?.base_currency ?? currency} />
+              <PerformanceTab months={months} fiscalStart={setup.settings?.fiscal_year_start_month ?? 7} currency={currency} settingsCurrency={setup.settings?.base_currency ?? currency} benchmark={benchmark} />
             )}
             {tab === 'gains' && book && (
               <GainsTab book={book} months={months} fiscalStart={setup.settings?.fiscal_year_start_month ?? 7} currency={currency}

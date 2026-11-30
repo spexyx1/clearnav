@@ -13,6 +13,7 @@ const json = (body: unknown, status = 200) =>
 const SYMBOL_RE = /^[A-Za-z0-9.\- ]{1,20}$/;
 const CCY_RE = /^[A-Z]{3}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const BENCH_RE = /^\^?[A-Z0-9.=\-]{1,20}$/;
 
 const SUFFIXES: Record<string, string[]> = {
   JPY: [".T"],
@@ -85,6 +86,19 @@ async function fetchDailyCloses(ticker: string, from: number, to: number) {
   return out;
 }
 
+async function fetchTotalReturnCloses(ticker: string, from: number, to: number) {
+  const data = await fetchChart(ticker, from, to);
+  const r = data?.chart?.result?.[0];
+  const ts: number[] = r?.timestamp ?? [];
+  const adj: (number | null)[] = r?.indicators?.adjclose?.[0]?.adjclose ?? r?.indicators?.quote?.[0]?.close ?? [];
+  const out: Array<[string, number]> = [];
+  ts.forEach((t, i) => {
+    const c = adj[i];
+    if (typeof c === "number" && Number.isFinite(c) && c > 0) out.push([new Date(t * 1000).toISOString().slice(0, 10), c]);
+  });
+  return { currency: String(r?.meta?.currency ?? ""), name: String(r?.meta?.longName ?? r?.meta?.shortName ?? ""), series: out };
+}
+
 function pick(series: Array<[string, number]>, dates: string[]) {
   const out: Record<string, number> = {};
   for (const d of dates) {
@@ -111,6 +125,23 @@ Deno.serve(async (req: Request) => {
     if (!user) return json({ error: "Unauthorized" }, 401);
 
     const body = await req.json().catch(() => null);
+
+    if (typeof body?.benchmark === "string") {
+      const ticker = body.benchmark.trim().toUpperCase();
+      if (!BENCH_RE.test(ticker)) return json({ benchmark: null, error: "That benchmark ticker is not in a recognised format." });
+      const bdates: string[] = Array.isArray(body?.dates) ? body.dates.filter((d: unknown) => typeof d === "string" && DATE_RE.test(d)).slice(0, 500) : [];
+      if (!bdates.length) return json({ error: "dates are required" }, 400);
+      const first = [...bdates].sort()[0];
+      const from = Math.floor(new Date(`${first}T00:00:00Z`).getTime() / 1000) - 12 * 86400;
+      try {
+        const { currency, name, series } = await fetchTotalReturnCloses(ticker, from, Math.floor(Date.now() / 1000));
+        if (!series.length) return json({ benchmark: null, error: "No prices were found for this benchmark over the fund's history." });
+        return json({ benchmark: { ticker, currency, name, closes: pick(series, bdates) } });
+      } catch (e) {
+        const busy = e instanceof Error && e.message === "price source busy";
+        return json({ benchmark: null, error: busy ? "The price source was busy. Try again shortly." : "No listing was found under this benchmark ticker." });
+      }
+    }
     const items: Array<{ symbol: string; currency: string }> = [];
     if (Array.isArray(body?.items)) {
       for (const it of body.items) {

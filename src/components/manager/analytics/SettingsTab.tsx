@@ -91,8 +91,8 @@ export default function SettingsTab({ tenantId, fundId, settings, strategies, ca
           <Field label="Concentration limit per holding (%)" hint="Breach only when strictly above this, per strategy">
             <input type="number" step="0.01" min={0} max={100} className={input} value={form.concentration_limit_pct} onChange={(e) => set('concentration_limit_pct', Number(e.target.value))} />
           </Field>
-          <Field label="Benchmark" hint="Ticker used for comparison, e.g. ^AXJO">
-            <input className={input} maxLength={32} value={form.benchmark_symbol ?? ''} onChange={(e) => set('benchmark_symbol', e.target.value)} placeholder="Not set" />
+          <Field label="Benchmark" hint="Yahoo Finance ticker, e.g. ^AXJO (ASX 200), ^GSPC (S&P 500) or SPY">
+            <input className={input} maxLength={20} value={form.benchmark_symbol ?? ''} onChange={(e) => set('benchmark_symbol', e.target.value.toUpperCase())} placeholder="Not set" />
           </Field>
           <label className="sm:col-span-2 lg:col-span-3 flex items-start gap-3 rounded-lg border border-slate-700 p-4 cursor-pointer hover:border-slate-600 transition-colors">
             <input type="checkbox" className="mt-1 accent-cyan-500" checked={form.four_eyes} onChange={(e) => set('four_eyes', e.target.checked)} />

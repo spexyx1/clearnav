@@ -7,18 +7,23 @@ import {
 } from '../../../lib/portfolioReturns';
 import { Stat } from '../history/useFunds';
 import { Empty, Pill, Section, day } from '../onboarding/ui';
+import { benchmarkMonths, comparePeriod, type BenchmarkState, type PeriodComparison } from '../../../lib/benchmark';
+import BenchmarkPanel from './BenchmarkPanel';
 
-interface Props { months: FundMonth[]; fiscalStart: number; currency: string; settingsCurrency: string }
+interface Props { months: FundMonth[]; fiscalStart: number; currency: string; settingsCurrency: string; benchmark: BenchmarkState }
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const tone = (v: number | null) => (v == null ? 'text-slate-500' : v > 0 ? 'text-emerald-300' : v < 0 ? 'text-red-300' : 'text-slate-300');
 
-export default function PerformanceTab({ months, fiscalStart, currency, settingsCurrency }: Props) {
+export default function PerformanceTab({ months, fiscalStart, currency, settingsCurrency, benchmark }: Props) {
   const periods = useMemo(() => periodsOf(months, fiscalStart), [months, fiscalStart]);
   const stats = useMemo(() => riskStats(months), [months]);
   const quarters = useMemo(() => groupReturns(months, fiscalStart, 'quarter'), [months, fiscalStart]);
   const years = useMemo(() => groupReturns(months, fiscalStart, 'year'), [months, fiscalStart]);
   const [selected, setSelected] = useState<PeriodKey>('FYTD');
+  const benchRows = useMemo(() => (benchmark.status === 'ready' ? benchmarkMonths(months, benchmark.series) : []), [months, benchmark]);
+  const vs = useMemo(() => (benchmark.status === 'ready' ? new Map(periods.map((p) => [p.key, comparePeriod(p, benchRows)])) : null), [benchmark.status, periods, benchRows]);
+  const benchLabel = benchmark.status === 'off' ? null : benchmark.status === 'ready' ? benchmark.series.ticker : benchmark.ticker;
   const money = (v: number) => formatCurrency(v, currency, 0);
 
   if (!months.length) return <Section title="Performance"><Empty>No Interactive Brokers months yet. Load statements on the Fund Value screen first.</Empty></Section>;
@@ -49,8 +54,8 @@ export default function PerformanceTab({ months, fiscalStart, currency, settings
           <table className="w-full text-sm">
             <thead>
               <tr className="text-xs uppercase tracking-wider text-slate-500 border-y border-slate-700/60">
-                {['Period', 'Dates', 'Time-weighted', 'Money-weighted', 'Status'].map((h, i) => (
-                  <th key={h} className={`font-medium px-4 py-2 ${i === 2 || i === 3 ? 'text-right' : 'text-left'} ${i === 0 ? 'pl-5' : ''}`}>{h}</th>
+                {['Period', 'Dates', 'Time-weighted', 'Money-weighted', ...(benchLabel ? [benchLabel, 'Difference'] : []), 'Status'].map((h, i, all) => (
+                  <th key={h} className={`font-medium px-4 py-2 ${i >= 2 && i < all.length - 1 ? 'text-right' : 'text-left'} ${i === 0 ? 'pl-5' : ''}`}>{h}</th>
                 ))}
               </tr>
             </thead>
@@ -71,6 +76,7 @@ export default function PerformanceTab({ months, fiscalStart, currency, settings
                     {pct(p.mwr)}
                     {p.mwr != null && <span className="block text-xs text-slate-500">{p.mwrAnnualised ? 'a year' : 'for the period'}</span>}
                   </td>
+                  {benchLabel && <BenchCells c={vs?.get(p.key) ?? null} loading={benchmark.status === 'loading'} />}
                   <td className="px-4 py-3">
                     {p.reason ? <span className="text-xs text-amber-300">{p.reason}</span>
                       : p.provisional ? <Pill tone="amber">Not yet final</Pill> : <Pill tone="green">Final</Pill>}
@@ -82,6 +88,8 @@ export default function PerformanceTab({ months, fiscalStart, currency, settings
         </div>
         <p className="px-5 py-3 text-xs text-slate-500 leading-relaxed">Each month is measured from Interactive Brokers' month-end values, weighting money in and out by the day it arrived, then months are linked together. Moves between your own classes are not counted as money in or out.</p>
       </Section>
+
+      <BenchmarkPanel state={benchmark} rows={benchRows} currency={currency} />
 
       {active.bridge && <BridgeView period={active} money={money} />}
 
@@ -136,6 +144,23 @@ export default function PerformanceTab({ months, fiscalStart, currency, settings
   );
 }
 
+function BenchCells({ c, loading }: { c: PeriodComparison | null; loading: boolean }) {
+  if (!c) return <><td className="px-4 py-3 text-right text-slate-600">{loading ? '…' : '—'}</td><td className="px-4 py-3 text-right text-slate-600">—</td></>;
+  return (
+    <>
+      <td className={`px-4 py-3 text-right tabular-nums ${tone(c.bench)}`} title={c.reason ?? undefined}>
+        {pct(c.bench)}
+        {c.benchAnnualised != null && <span className="block text-xs text-slate-500">{pct(c.benchAnnualised)} a year</span>}
+        {c.reason && <span className="block text-[11px] text-slate-500 max-w-[10rem] ml-auto">{c.reason}</span>}
+      </td>
+      <td className={`px-4 py-3 text-right tabular-nums ${tone(c.excess)}`}>
+        {pct(c.excess)}
+        {c.excessAnnualised != null && <span className="block text-xs text-slate-500">{pct(c.excessAnnualised)} a year</span>}
+      </td>
+    </>
+  );
+}
+
 function heat(v: number | null) {
   if (v == null) return 'bg-slate-800 text-slate-500';
   const a = Math.abs(v);
@@ -179,7 +204,7 @@ function BridgeView({ period, money }: { period: Period; money: (v: number) => s
             <span className="tabular-nums text-slate-300">{money(-b.costs[k])}</span>
           </div>
         ))}
-        <Row label="Investment gains and losses" value={b.gain} sub="Price moves on holdings, sold and still held. A split into sold and still-held, lot by lot, comes in the next stage." />
+        <Row label="Investment gains and losses" value={b.gain} sub="Price moves on holdings, sold and still held. The Gains & lots tab splits this into realised and unrealised." />
         {Math.abs(b.continuityGap) >= 0.5 && <Row label="Gap between months" value={b.continuityGap} sub="A month opened at a different value than the previous month closed. Check the Fund Value screen." />}
         <Row label="Closing value" value={b.closing} sub={day(period.to)} strong />
       </div>
