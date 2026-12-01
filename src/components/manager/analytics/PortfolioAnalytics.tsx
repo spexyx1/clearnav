@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, Coins, History, KeyRound, Layers, LineChart, Loader2, Lock, PieChart, RefreshCw, Scale, SlidersHorizontal } from 'lucide-react';
+import { AlertCircle, Camera, CheckCircle2, Coins, History, KeyRound, Layers, LineChart, Loader2, Lock, PieChart, RefreshCw, Scale, ShieldAlert, SlidersHorizontal } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import { useAuth } from '../../../lib/auth';
 import { useTenantId } from '../../../lib/useTenantId';
@@ -19,8 +19,12 @@ import AuditTab from './AuditTab';
 import PerformanceTab from './PerformanceTab';
 import ExposureTab from './ExposureTab';
 import GainsTab from './GainsTab';
+import DataChecksTab from './DataChecksTab';
+import SnapshotsTab from './SnapshotsTab';
+import { applyHolds, detectIssues, heldMonths, loadReviews, statusOf, type Review } from '../../../lib/dataQuality';
+import { buildFigures, loadSnapshots, type Snapshot } from '../../../lib/snapshots';
 
-type Tab = 'performance' | 'gains' | 'exposure' | 'allocation' | 'settings' | 'access' | 'history';
+type Tab = 'performance' | 'gains' | 'exposure' | 'checks' | 'snapshots' | 'allocation' | 'settings' | 'access' | 'history';
 type Setup = Awaited<ReturnType<typeof loadAnalyticsSetup>>;
 
 export default function PortfolioAnalytics() {
@@ -34,6 +38,8 @@ export default function PortfolioAnalytics() {
   const [valuations, setValuations] = useState<ClassValuation[]>([]);
   const [fundData, setFundData] = useState<FundData | null>(null);
   const [picks, setPicks] = useState<LotPick[]>([]);
+  const [reviews, setReviews] = useState<Review[]>([]);
+  const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [currency, setCurrency] = useState('USD');
   const [names, setNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
@@ -54,14 +60,18 @@ export default function PortfolioAnalytics() {
     try {
       const a = await loadAccess(tenantId, fundId);
       setAccess(a);
-      if (!a.isAdmin && !a.permissions.includes('view_analytics')) { setSetup(null); setHoldings([]); setValuations([]); setFundData(null); setPicks([]); return; }
-      const [s, d, staff, fund, p] = await Promise.all([
+      if (!a.isAdmin && !a.permissions.includes('view_analytics')) { setSetup(null); setHoldings([]); setValuations([]); setFundData(null); setPicks([]); setReviews([]); setSnapshots([]); return; }
+      const [s, d, staff, fund, p, rv, sn] = await Promise.all([
         loadAnalyticsSetup(fundId),
         loadFundData(fundId),
         supabase.from('staff_accounts').select('auth_user_id, full_name, email').eq('tenant_id', tenantId).not('auth_user_id', 'is', null),
         supabase.from('funds').select('base_currency').eq('id', fundId).maybeSingle(),
         loadLotPicks(fundId),
+        loadReviews(fundId),
+        loadSnapshots(fundId),
       ]);
+      setReviews(rv);
+      setSnapshots(sn);
       const v = valueFund(d);
       setSetup(s);
       setFundData(d);
@@ -85,7 +95,12 @@ export default function PortfolioAnalytics() {
     try { await refreshSetup(); } catch (e) { console.error('analytics refresh failed', e); setError('Saved, but the screen could not refresh. Please reload.'); }
   };
 
-  const months = useMemo(() => fundMonths(valuations), [valuations]);
+  const rawMonths = useMemo(() => fundMonths(valuations), [valuations]);
+  const classNames = useMemo(() => Object.fromEntries((fundData?.classes ?? []).map((c) => [c.id, c.class_name || c.class_code])), [fundData]);
+  const issues = useMemo(() => detectIssues(valuations, rawMonths, classNames), [valuations, rawMonths, classNames]);
+  const reviewMap = useMemo(() => new Map(reviews.map((r) => [r.issue_key, r])), [reviews]);
+  const held = useMemo(() => heldMonths(issues, reviewMap), [issues, reviewMap]);
+  const months = useMemo(() => applyHolds(rawMonths, held), [rawMonths, held]);
   const balance = useMemo(() => fundBalance(valuations), [valuations]);
   const lotMethod = setup?.settings?.lot_method ?? 'FIFO';
 
@@ -133,6 +148,24 @@ export default function PortfolioAnalytics() {
     return () => { live = false; };
   }, [benchTicker, benchDatesKey]);
 
+  const fiscalStart = setup?.settings?.fiscal_year_start_month ?? 7;
+  const currentFigures = useMemo(() => buildFigures(shownMonths, fiscalStart, shownBalance, shownHoldings, {
+    released: issues.filter((i) => statusOf(i, reviewMap) === 'released').length,
+    notices: issues.filter((i) => i.severity === 'notice').length,
+  }), [shownMonths, fiscalStart, shownBalance, shownHoldings, issues, reviewMap]);
+
+  const reviewsChanged = async (msg: string) => {
+    setMessage(msg);
+    if (!fundId) return;
+    try { setReviews(await loadReviews(fundId)); } catch (e) { console.error('reviews refresh failed', e); setError('Saved, but the screen could not refresh. Please reload.'); }
+  };
+
+  const snapshotsChanged = async (msg: string) => {
+    setMessage(msg);
+    if (!fundId) return;
+    try { setSnapshots(await loadSnapshots(fundId)); } catch (e) { console.error('snapshots refresh failed', e); setError('Saved, but the screen could not refresh. Please reload.'); }
+  };
+
   const picksChanged = async (msg: string) => {
     setMessage(msg);
     if (!fundId) return;
@@ -143,11 +176,13 @@ export default function PortfolioAnalytics() {
     { id: 'performance' as const, label: 'Performance', icon: LineChart },
     { id: 'gains' as const, label: 'Gains & lots', icon: Layers },
     { id: 'exposure' as const, label: 'Allocation & exposure', icon: Scale },
+    { id: 'checks' as const, label: held.size ? `Data checks (${held.size} held)` : 'Data checks', icon: ShieldAlert },
+    { id: 'snapshots' as const, label: 'Snapshots', icon: Camera },
     { id: 'allocation' as const, label: 'Strategies & splits', icon: PieChart },
     { id: 'settings' as const, label: 'Settings', icon: SlidersHorizontal },
     ...(access?.isAdmin ? [{ id: 'access' as const, label: 'Team access', icon: KeyRound }] : []),
     { id: 'history' as const, label: 'Change history', icon: History },
-  ], [access?.isAdmin]);
+  ], [access?.isAdmin, held.size]);
 
   const locked = access && !access.isAdmin && !access.permissions.includes('view_analytics');
 
@@ -186,6 +221,13 @@ export default function PortfolioAnalytics() {
         </div>
       )}
 
+      {held.size > 0 && tab !== 'checks' && (
+        <button onClick={() => setTab('checks')} className="w-full flex items-start gap-2 text-left text-sm text-amber-200 bg-amber-500/10 border border-amber-500/20 rounded-lg px-4 py-3 hover:bg-amber-500/15 transition-colors">
+          <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0" />
+          <span>{held.size === 1 ? `${[...held][0]} is` : `${held.size} months are`} held for review because the statement data failed a check. Those figures are shown as provisional. Open Data checks to review.</span>
+        </button>
+      )}
+
       {tenantId && !fundsError && !funds.length && !loading ? (
         <div className="text-center py-16 bg-slate-900 border border-slate-800 rounded-xl">
           <p className="text-white font-medium">No active funds yet</p>
@@ -219,6 +261,13 @@ export default function PortfolioAnalytics() {
             )}
             {tab === 'exposure' && (
               <ExposureTab holdings={shownHoldings} balance={shownBalance} allocations={setup.allocations} strategies={setup.strategies} groupings={setup.groupings} currency={shownCcy} />
+            )}
+            {tab === 'checks' && (
+              <DataChecksTab issues={issues} reviews={reviews} tenantId={tenantId} fundId={fundId} canApprove={can('approve_data_fixes')} names={names} onChanged={reviewsChanged} />
+            )}
+            {tab === 'snapshots' && (
+              <SnapshotsTab snapshots={snapshots} current={currentFigures} currency={shownCcy} asOfMonth={months[months.length - 1]?.month ?? ''}
+                heldMonths={[...held].sort()} canTake={can('export_reports')} tenantId={tenantId} fundId={fundId} names={names} onChanged={snapshotsChanged} />
             )}
             {tab === 'allocation' && (
               <AllocationTab tenantId={tenantId} fundId={fundId} holdings={holdings} strategies={setup.strategies}

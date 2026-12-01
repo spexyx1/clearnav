@@ -11,15 +11,17 @@ const ENTITY: Record<string, string> = {
   analytics_strategies: 'Strategy',
   holding_strategy_allocations: 'Strategy split',
   holding_groupings: 'Holding tags',
+  analytics_dq_reviews: 'Data check',
+  analytics_snapshots: 'Snapshot',
 };
 const FIELD: Record<string, string> = {
   base_currency: 'Reporting currency', fiscal_year_start_month: 'Financial year start', lot_method: 'Cost method',
   borrowing_limit_pct: 'Borrowing limit %', concentration_limit_pct: 'Concentration limit %', four_eyes: 'Second approval',
   benchmark_symbol: 'Benchmark', name: 'Name', description: 'Description', target_weight_pct: 'Target %', status: 'Status',
   quantity: 'Quantity', unit_cost: 'Unit cost', asset_class: 'Asset class', risk_level: 'Risk level', investment_type: 'Investment type',
-  permission: 'Permission', fund_id: 'Fund',
+  permission: 'Permission', fund_id: 'Fund', decision: 'Decision', reason: 'Reason',
 };
-const SKIP = new Set(['id', 'tenant_id', 'updated_at', 'updated_by', 'created_at', 'granted_at', 'granted_by', 'is_default', 'sort_order']);
+const SKIP = new Set(['id', 'tenant_id', 'updated_at', 'updated_by', 'created_at', 'granted_at', 'granted_by', 'is_default', 'sort_order', 'decided_at', 'decided_by']);
 const PERM_LABEL = Object.fromEntries(PERMISSIONS.map((p) => [p.key, p.label]));
 const show = (v: unknown) => (v === null || v === undefined || v === '' ? 'blank' : typeof v === 'boolean' ? (v ? 'on' : 'off') : String(v));
 
@@ -44,19 +46,22 @@ export default function AuditTab({ tenantId, fundId, strategies, names }: { tena
       ? `${PERM_LABEL[String(row.permission)] ?? row.permission} for ${names[String(row.user_id)] ?? 'a team member'}${row.fund_id ? '' : ' (all funds)'}`
       : r.entity === 'holding_strategy_allocations' ? `${row.symbol} in ${strategyName[String(row.strategy_id)] ?? 'a strategy'}`
       : r.entity === 'holding_groupings' ? String(row.symbol)
-      : r.entity === 'analytics_strategies' ? String(row.name) : '';
+      : r.entity === 'analytics_strategies' ? String(row.name)
+      : r.entity === 'analytics_dq_reviews' ? `${String(row.issue_key ?? '').split('|').slice(0, 2).join(' ').replace(/_/g, ' ')} (${row.decision === 'released' ? 'released' : 'confirmed wrong'})`
+      : r.entity === 'analytics_snapshots' ? `up to ${row.as_of_month} in ${row.currency}` : '';
     const verb = r.entity === 'analytics_permissions'
       ? r.action === 'insert' ? 'Granted' : r.action === 'delete' ? 'Removed' : 'Changed'
       : r.action === 'insert' ? 'Added' : r.action === 'delete' ? 'Removed' : 'Changed';
     const changes = r.action === 'update' && r.before && r.after
       ? Object.keys(r.after).filter((k) => !SKIP.has(k) && JSON.stringify(r.after?.[k]) !== JSON.stringify(r.before?.[k]))
         .map((k) => `${FIELD[k] ?? k}: ${show(r.before?.[k])} → ${show(r.after?.[k])}`)
-      : r.action === 'insert' && r.entity === 'holding_strategy_allocations' ? [`Quantity: ${show(row.quantity)}`] : [];
+      : r.action === 'insert' && r.entity === 'holding_strategy_allocations' ? [`Quantity: ${show(row.quantity)}`]
+      : r.action === 'insert' && r.entity === 'analytics_dq_reviews' ? [`Reason: ${show(row.reason)}`] : [];
     return { title: `${verb} ${subject}`.trim(), changes };
   }
 
   return (
-    <Section title="Change history" hint="Every change to access, settings, strategies and splits, newest first. Entries cannot be edited or deleted.">
+    <Section title="Change history" hint="Every change to access, settings, strategies, splits, data checks and snapshots, newest first. Entries cannot be edited or deleted.">
       {error && <div className="px-5 pb-3"><Warning>{error}</Warning></div>}
       {rows === null ? <Empty>Loading...</Empty> : !rows.length ? <Empty>No changes recorded yet.</Empty> : (
         <ol className="relative px-5 pb-5">
