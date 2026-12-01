@@ -5,6 +5,7 @@
 - Fund/portfolio management application with analytics built on top of Interactive Brokers holdings data.
 - Primary users: fund owners and admins who manage strategies, allocations, team permissions, and settings; other team members have scoped access.
 - Multi-tenant: access is scoped per company/fund, not global.
+- Base reporting currency: AUD.
 
 ## Brand personality & voice
 
@@ -19,6 +20,7 @@
 - Holdings list with click-to-split interaction; bar visualizations show strategy share vs. target.
 - Settings screens pre-fill defaults; permission matrices use tick boxes per person per fund.
 - Access is enforced at the system level (blocked, not hidden) for unauthorized users.
+- Portfolio Analytics has a currency switch (AUD vs statement currency, defaulting AUD) at the top when currencies differ; updates Performance, Gains & lots, and Allocation & exposure tabs together.
 
 ## Decisions, constraints & rationale
 
@@ -30,10 +32,19 @@
 - Audit trail entries are permanent — no edit or delete.
 - Second-person approval toggle exists but is off by default (user can enable in Settings).
 - Membership-access check tightened to prevent probing other companies' membership.
+- AUD currency conversion implemented: daily FX rates from Yahoo Finance (same source as benchmark).
+  - Balances: rate on their own date.
+  - Money in/out: rate on movement date.
+  - Lot costs & sale proceeds: rate on trade date (realised AUD gains include currency move).
+  - Dividends, interest, costs: month-end rate (small approximation).
+  - Returns in AUD include currency movement; differ from USD figures.
+  - Broker check against IB realised gains only valid in statement currency; in AUD shown as not comparable.
+  - If rates can't be fetched, a notice shows and figures stay in statement currency.
 
 ## Open questions & assumptions
 
 - Cash is excluded from strategy totals in current phase; planned for next stage along with gains, returns, and cash/liabilities allocation.
-- App builds cleanly but has not been click-tested end-to-end; user asked to try it manually.
+- AUD conversion builds and maths checks out on sample numbers, but not yet tested on screen with real statements.
+- Next planned steps: option exposure figures (notional and delta); then holding back suspect statement data for review with dated copies of results.
 - Assumes Interactive Brokers holdings data is available and structured per share class.
 - CRM Dashboard warning predates this work; not addressed.
