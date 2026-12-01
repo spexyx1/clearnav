@@ -118,7 +118,8 @@ type Event =
   | { type: 'opening'; date: string; prio: 1; seq: number; stream: Stream; upload: UploadRow }
   | { type: 'item'; date: string; prio: 2 | 3; seq: number; stream: Stream; item: ItemRow; fx: number };
 
-export function buildLots(d: FundData, valuations: ClassValuation[], method: LotMethod, picks: LotPick[] = []): LotBook {
+export function buildLots(d: FundData, valuations: ClassValuation[], method: LotMethod, picks: LotPick[] = [], toBase?: (date: string) => number): LotBook {
+  const baseAt = (date: string) => (toBase ? toBase(date) : 1);
   const issues = new Set<string>();
   const tradeFx: Record<string, number> = {};
   valuations.forEach((v) => v.months.forEach((m) => Object.assign(tradeFx, m.tradeFx)));
@@ -151,6 +152,7 @@ export function buildLots(d: FundData, valuations: ClassValuation[], method: Lot
       if (ccy !== 'USD') issues.add(`No exchange rate for ${ccy} on ${item.trade_date} (${item.instrument}); that trade is costed at 1:1 until a rate is available.`);
       fx = 1;
     }
+    fx *= baseAt(item.trade_date);
     const peer = mirror.get(item);
     const isIn = item.notes === 'transfer' && item.direction === 'buy';
     const date = isIn && peer && peer.trade_date > item.trade_date ? peer.trade_date : item.trade_date;
@@ -266,7 +268,8 @@ export function buildLots(d: FundData, valuations: ClassValuation[], method: Lot
       const broker = t.realized_pl != null ? Number(t.realized_pl) * fx : null;
       let check: BrokerCheck = 'no_broker';
       let checkReason = 'Interactive Brokers did not report a realised gain for this trade.';
-      if (method !== 'FIFO') { check = 'not_comparable'; checkReason = 'Interactive Brokers works gains out first in, first out, so it can only be compared when the fund uses that method.'; }
+      if (toBase) { check = 'not_comparable'; checkReason = 'Interactive Brokers reports gains in the statement currency, so they cannot be compared once figures are converted.'; }
+      else if (method !== 'FIFO') { check = 'not_comparable'; checkReason = 'Interactive Brokers works gains out first in, first out, so it can only be compared when the fund uses that method.'; }
       else if (!comparable) { check = 'not_comparable'; checkReason = 'Part of this sale came from shares carried in at a statement or transfer value, so the cost differs from the broker\'s original cost.'; }
       else if (broker != null) {
         const diff = Math.abs(broker - sGain);
@@ -354,7 +357,7 @@ export function buildLots(d: FundData, valuations: ClassValuation[], method: Lot
         const h = holdingsAt.get(`${l.classId}|${month}`)?.get(l.symbol);
         cost += l.cost;
         if (!h || Math.abs(h.quantity) < EPS) { unpriced.add(l.symbol); value += l.cost; continue; }
-        value += h.marketValue * (l.quantity / h.quantity);
+        value += h.marketValue * baseAt(date) * (l.quantity / h.quantity);
       }
     }
     monthEnds.push({ month, date, value, cost, unrealised: value - cost, unpriced: [...unpriced] });
@@ -382,7 +385,7 @@ export function buildLots(d: FundData, valuations: ClassValuation[], method: Lot
         const fx = ccy === 'USD' ? 1 : rates[ccy];
         const mult = Number(p.multiplier) <= 1 && isOption(p.assetCategory, p.symbol) ? 100 : Number(p.multiplier) || 1;
         if (p.price == null || !fx) issues.add(`${p.symbol}: held at the first statement (${o.as_of}) without a ${p.price == null ? 'price' : `${ccy} exchange rate`}; its starting cost is set to zero.`);
-        addLot(e.stream, p.symbol, `${e.stream.classId}|${p.symbol}|open|${o.as_of}`, o.as_of, 'opening', Number(p.quantity), (p.price ?? 0) * Number(p.quantity) * mult * (fx || 0));
+        addLot(e.stream, p.symbol, `${e.stream.classId}|${p.symbol}|open|${o.as_of}`, o.as_of, 'opening', Number(p.quantity), (p.price ?? 0) * Number(p.quantity) * mult * (fx || 0) * baseAt(o.as_of));
       });
       continue;
     }
@@ -415,9 +418,10 @@ export function buildLots(d: FundData, valuations: ClassValuation[], method: Lot
 
   const open = [...books.values()].flat().filter((l) => Math.abs(l.quantity) > EPS);
   const last = monthKeys[monthKeys.length - 1];
+  const lastRate = last ? baseAt(monthDate.get(last)!) : 1;
   open.forEach((l) => {
     const h = last ? holdingsAt.get(`${l.classId}|${last}`)?.get(l.symbol) : undefined;
-    l.value = h && Math.abs(h.quantity) > EPS ? h.marketValue * (l.quantity / h.quantity) : null;
+    l.value = h && Math.abs(h.quantity) > EPS ? h.marketValue * lastRate * (l.quantity / h.quantity) : null;
   });
   if (last) {
     const bySymbol = new Map<string, number>();

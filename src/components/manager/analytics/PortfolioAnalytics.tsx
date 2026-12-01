@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, CheckCircle2, History, KeyRound, Layers, LineChart, Loader2, Lock, PieChart, RefreshCw, Scale, SlidersHorizontal } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Coins, History, KeyRound, Layers, LineChart, Loader2, Lock, PieChart, RefreshCw, Scale, SlidersHorizontal } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import { useAuth } from '../../../lib/auth';
 import { useTenantId } from '../../../lib/useTenantId';
@@ -8,6 +8,7 @@ import { buildLots, loadLotPicks, type LotPick } from '../../../lib/lots';
 import { benchmarkDates, loadBenchmark, type BenchmarkState } from '../../../lib/benchmark';
 import { fundMonths } from '../../../lib/portfolioReturns';
 import { fundBalance } from '../../../lib/exposure';
+import { convertBalance, convertHoldings, convertMonths, loadFxRates, type FxState } from '../../../lib/fxConvert';
 import { fundHoldings, loadAccess, loadAnalyticsSetup, type Access, type FundHolding } from '../../../lib/analytics';
 import { FundSelect, PageHeader, useFunds } from '../history/useFunds';
 import TenantNotice from '../TenantNotice';
@@ -87,7 +88,34 @@ export default function PortfolioAnalytics() {
   const months = useMemo(() => fundMonths(valuations), [valuations]);
   const balance = useMemo(() => fundBalance(valuations), [valuations]);
   const lotMethod = setup?.settings?.lot_method ?? 'FIFO';
-  const book = useMemo(() => (fundData ? buildLots(fundData, valuations, lotMethod, picks) : null), [fundData, valuations, lotMethod, picks]);
+
+  const statementCcy = currency.toUpperCase();
+  const reportCcy = (setup?.settings?.base_currency || currency).toUpperCase();
+  const needsFx = reportCcy !== statementCcy;
+  const [showIn, setShowIn] = useState<'report' | 'statement'>('report');
+  const firstDate = useMemo(() => {
+    const dates = [months[0]?.start, ...(fundData?.items.map((i) => i.trade_date) ?? []), ...(fundData?.uploads.map((u) => u.statement_data.opening?.as_of) ?? [])];
+    return dates.filter((d): d is string => !!d).sort()[0] ?? '';
+  }, [months, fundData]);
+  const [fxState, setFxState] = useState<FxState>({ status: 'same' });
+  useEffect(() => {
+    if (!needsFx || !firstDate) { setFxState({ status: 'same' }); return; }
+    let live = true;
+    setFxState({ status: 'loading' });
+    loadFxRates(statementCcy, reportCcy, firstDate)
+      .then((fx) => { if (live) setFxState({ status: 'ready', fx }); })
+      .catch((e) => {
+        console.error('fx load failed', e);
+        if (live) setFxState({ status: 'error', message: e instanceof Error ? e.message : 'Exchange rates could not be looked up.' });
+      });
+    return () => { live = false; };
+  }, [needsFx, statementCcy, reportCcy, firstDate]);
+  const rate = fxState.status === 'ready' && showIn === 'report' ? fxState.fx.rate : null;
+  const shownCcy = rate ? reportCcy : statementCcy;
+  const shownMonths = useMemo(() => (rate ? convertMonths(months, rate) : months), [months, rate]);
+  const shownHoldings = useMemo(() => (rate ? convertHoldings(holdings, rate) : holdings), [holdings, rate]);
+  const shownBalance = useMemo(() => (rate ? convertBalance(balance, rate) : balance), [balance, rate]);
+  const book = useMemo(() => (fundData ? buildLots(fundData, valuations, lotMethod, picks, rate ?? undefined) : null), [fundData, valuations, lotMethod, picks, rate]);
 
   const benchTicker = setup?.settings?.benchmark_symbol?.trim() || '';
   const benchDatesKey = useMemo(() => benchmarkDates(months).join(','), [months]);
@@ -127,6 +155,16 @@ export default function PortfolioAnalytics() {
     <div className="space-y-6">
       <PageHeader title="Portfolio" strong="Analytics" intro="Returns, gains, allocation and exposure for each fund, worked out from your Interactive Brokers statements, plus the strategy splits, limits and team access behind them.">
         <FundSelect funds={funds} value={fundId} onChange={(id) => { setFundId(id); setMessage(''); }} />
+        {needsFx && (
+          <div role="group" aria-label="Currency shown" className="flex rounded-lg border border-slate-700 p-0.5 text-xs">
+            {([['report', reportCcy], ['statement', statementCcy]] as const).map(([k, label]) => (
+              <button key={k} onClick={() => setShowIn(k)} disabled={k === 'report' && fxState.status !== 'ready'}
+                className={`px-3 py-1.5 rounded-md transition-colors disabled:opacity-40 ${showIn === k && (k === 'statement' || fxState.status === 'ready') ? 'bg-cyan-500/15 text-cyan-200' : 'text-slate-400 hover:text-white'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
         <button onClick={load} disabled={loading} title="Reload" aria-label="Reload" className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition">
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
@@ -135,6 +173,18 @@ export default function PortfolioAnalytics() {
       <TenantNotice state={tenantState} retry={retry} />
       {(error || fundsError) && <div className="flex items-start gap-2 text-sm text-red-300 bg-red-500/10 border border-red-500/20 rounded-lg px-4 py-3"><AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />{error || fundsError}</div>}
       {message && <div className="flex items-start gap-2 text-sm text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-4 py-3"><CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />{message}</div>}
+      {needsFx && months.length > 0 && (
+        <div className={`flex items-start gap-2 text-sm rounded-lg px-4 py-3 border ${fxState.status === 'error' ? 'text-amber-200 bg-amber-500/10 border-amber-500/20' : 'text-slate-300 bg-slate-800/40 border-slate-700'}`}>
+          {fxState.status === 'loading' ? <Loader2 className="w-4 h-4 mt-0.5 shrink-0 animate-spin text-cyan-400" /> : <Coins className="w-4 h-4 mt-0.5 shrink-0 text-cyan-400" />}
+          <span>
+            {fxState.status === 'loading' && `Looking up daily ${statementCcy} to ${reportCcy} exchange rates. Figures are in ${statementCcy} until they arrive.`}
+            {fxState.status === 'error' && `${fxState.message} Figures are shown in ${statementCcy}, the currency of your statements.`}
+            {fxState.status === 'ready' && (rate
+              ? `Shown in ${reportCcy}. Balances use the rate on their own date, money in and out the rate on the day it moved, trades the rate on the trade date, and income and costs the month-end rate. Currency movement is part of investment gains. Latest rate ${fxState.fx.latest.toFixed(4)} on ${fxState.fx.latestDate}.`
+              : `Shown in ${statementCcy}, the currency your Interactive Brokers statements are valued in.`)}
+          </span>
+        </div>
+      )}
 
       {tenantId && !fundsError && !funds.length && !loading ? (
         <div className="text-center py-16 bg-slate-900 border border-slate-800 rounded-xl">
@@ -161,14 +211,14 @@ export default function PortfolioAnalytics() {
           </div>
           <div key={`${tab}-${fundId}`} className="animate-fadeIn">
             {tab === 'performance' && (
-              <PerformanceTab months={months} fiscalStart={setup.settings?.fiscal_year_start_month ?? 7} currency={currency} settingsCurrency={setup.settings?.base_currency ?? currency} benchmark={benchmark} />
+              <PerformanceTab months={shownMonths} fiscalStart={setup.settings?.fiscal_year_start_month ?? 7} currency={shownCcy} benchmark={benchmark} />
             )}
             {tab === 'gains' && book && (
-              <GainsTab book={book} months={months} fiscalStart={setup.settings?.fiscal_year_start_month ?? 7} currency={currency}
+              <GainsTab book={book} months={shownMonths} fiscalStart={setup.settings?.fiscal_year_start_month ?? 7} currency={shownCcy}
                 canEdit={can('edit_allocations')} tenantId={tenantId} fundId={fundId} picks={picks} onPicksChanged={picksChanged} />
             )}
             {tab === 'exposure' && (
-              <ExposureTab holdings={holdings} balance={balance} allocations={setup.allocations} strategies={setup.strategies} groupings={setup.groupings} currency={currency} />
+              <ExposureTab holdings={shownHoldings} balance={shownBalance} allocations={setup.allocations} strategies={setup.strategies} groupings={setup.groupings} currency={shownCcy} />
             )}
             {tab === 'allocation' && (
               <AllocationTab tenantId={tenantId} fundId={fundId} holdings={holdings} strategies={setup.strategies}

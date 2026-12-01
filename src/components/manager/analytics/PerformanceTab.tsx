@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Activity, CheckCircle2, ChevronDown, ChevronRight, Info, LineChart, TrendingDown, TrendingUp } from 'lucide-react';
+import { Activity, CheckCircle2, ChevronDown, ChevronRight, LineChart, TrendingDown, TrendingUp } from 'lucide-react';
 import { formatCurrency } from '../../../lib/format';
 import {
   COST_LABELS, fiscalYearLabel, groupReturns, pct, periodsOf, riskStats,
@@ -10,12 +10,12 @@ import { Empty, Pill, Section, day } from '../onboarding/ui';
 import { benchmarkMonths, comparePeriod, type BenchmarkState, type PeriodComparison } from '../../../lib/benchmark';
 import BenchmarkPanel from './BenchmarkPanel';
 
-interface Props { months: FundMonth[]; fiscalStart: number; currency: string; settingsCurrency: string; benchmark: BenchmarkState }
+interface Props { months: FundMonth[]; fiscalStart: number; currency: string; benchmark: BenchmarkState }
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const tone = (v: number | null) => (v == null ? 'text-slate-500' : v > 0 ? 'text-emerald-300' : v < 0 ? 'text-red-300' : 'text-slate-300');
 
-export default function PerformanceTab({ months, fiscalStart, currency, settingsCurrency, benchmark }: Props) {
+export default function PerformanceTab({ months, fiscalStart, currency, benchmark }: Props) {
   const periods = useMemo(() => periodsOf(months, fiscalStart), [months, fiscalStart]);
   const stats = useMemo(() => riskStats(months), [months]);
   const quarters = useMemo(() => groupReturns(months, fiscalStart, 'quarter'), [months, fiscalStart]);
@@ -35,12 +35,6 @@ export default function PerformanceTab({ months, fiscalStart, currency, settings
 
   return (
     <div className="space-y-4">
-      {currency !== settingsCurrency && (
-        <div className="flex items-start gap-2 text-sm text-slate-300 bg-slate-800/40 border border-slate-700 rounded-lg px-4 py-3">
-          <Info className="w-4 h-4 mt-0.5 shrink-0 text-cyan-400" />
-          Figures are shown in {currency}, the currency your Interactive Brokers statements are valued in. Showing them in {settingsCurrency} needs daily exchange rates, which arrive with the market data stage.
-        </div>
-      )}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <Stat icon={LineChart} label="Since inception" value={pct(itd.twr)} note={itd.twrAnnualised != null ? `${pct(itd.twrAnnualised)} a year` : `${months.length} month${months.length === 1 ? '' : 's'} of history`} />

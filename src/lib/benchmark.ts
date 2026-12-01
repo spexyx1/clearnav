@@ -23,8 +23,8 @@ export function benchmarkDates(months: FundMonth[]): string[] {
   return [...new Set(months.flatMap((m) => [m.start, m.date]))].sort();
 }
 
-export async function loadBenchmark(ticker: string, dates: string[]): Promise<BenchmarkSeries> {
-  const { data, error } = await supabase.functions.invoke('market-prices', { body: { benchmark: ticker, dates } });
+export async function loadBenchmark(ticker: string, dates: string[], full = false): Promise<BenchmarkSeries> {
+  const { data, error } = await supabase.functions.invoke('market-prices', { body: { benchmark: ticker, dates, full } });
   if (error) throw new Error('The benchmark could not be looked up. Try again shortly.');
   const b = data?.benchmark;
   if (!b || typeof b.closes !== 'object' || b.closes === null) throw new Error(typeof data?.error === 'string' ? data.error : 'No prices were found for this benchmark.');

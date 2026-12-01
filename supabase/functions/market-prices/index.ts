@@ -136,7 +136,8 @@ Deno.serve(async (req: Request) => {
       try {
         const { currency, name, series } = await fetchTotalReturnCloses(ticker, from, Math.floor(Date.now() / 1000));
         if (!series.length) return json({ benchmark: null, error: "No prices were found for this benchmark over the fund's history." });
-        return json({ benchmark: { ticker, currency, name, closes: pick(series, bdates) } });
+        const closes = body?.full === true ? Object.fromEntries(series.slice(-4000)) : pick(series, bdates);
+        return json({ benchmark: { ticker, currency, name, closes } });
       } catch (e) {
         const busy = e instanceof Error && e.message === "price source busy";
         return json({ benchmark: null, error: busy ? "The price source was busy. Try again shortly." : "No listing was found under this benchmark ticker." });

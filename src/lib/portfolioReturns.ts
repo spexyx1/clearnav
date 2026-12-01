@@ -132,7 +132,7 @@ export function fundMonths(valuations: ClassValuation[]): FundMonth[] {
   return months;
 }
 
-function dietz(m: FundMonth): number | null {
+export function dietz(m: FundMonth): number | null {
   const span = daysBetween(m.start, m.date);
   if (span <= 0) return null;
   const net = m.moneyIn + m.moneyOut;
