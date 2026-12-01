@@ -62,7 +62,10 @@ export function convertMonths(months: FundMonth[], rate: Rate): FundMonth[] {
 }
 
 export function convertHoldings(holdings: FundHolding[], rate: Rate): FundHolding[] {
-  return holdings.map((h) => ({ ...h, marketValue: h.marketValue * rate(h.asOf) }));
+  return holdings.map((h) => {
+    const k = rate(h.asOf);
+    return { ...h, marketValue: h.marketValue * k, fxRate: h.fxRate * k };
+  });
 }
 
 export function convertBalance(b: Balance | null, rate: Rate): Balance | null {

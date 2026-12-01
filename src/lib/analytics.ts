@@ -31,7 +31,8 @@ export interface Grouping { id: string; symbol: string; asset_class: string | nu
 export interface Grant { id: string; user_id: string; fund_id: string | null; permission: Permission; granted_at: string }
 export interface AuditEntry { id: string; fund_id: string | null; actor: string | null; action: string; entity: string; before: Record<string, unknown> | null; after: Record<string, unknown> | null; created_at: string }
 
-export interface FundHolding { symbol: string; quantity: number; marketValue: number; assetCategory: string; currency: string; asOf: string }
+/** fxRate converts the holding's own currency into the currency marketValue is shown in. */
+export interface FundHolding { symbol: string; quantity: number; multiplier: number; fxRate: number; marketValue: number; assetCategory: string; currency: string; asOf: string }
 
 export const QTY_EPSILON = 1e-8;
 
@@ -72,9 +73,9 @@ export function fundHoldings(valuations: ClassValuation[]): FundHolding[] {
       if (cur) {
         cur.quantity += h.quantity;
         cur.marketValue += h.marketValue;
-        if (last.date > cur.asOf) cur.asOf = last.date;
+        if (last.date > cur.asOf) { cur.asOf = last.date; cur.fxRate = h.fxRate; }
       } else {
-        bySymbol.set(h.symbol, { symbol: h.symbol, quantity: h.quantity, marketValue: h.marketValue, assetCategory: h.assetCategory, currency: h.currency, asOf: last.date });
+        bySymbol.set(h.symbol, { symbol: h.symbol, quantity: h.quantity, multiplier: h.multiplier, fxRate: h.fxRate, marketValue: h.marketValue, assetCategory: h.assetCategory, currency: h.currency, asOf: last.date });
       }
     }
   }

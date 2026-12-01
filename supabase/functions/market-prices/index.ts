@@ -143,6 +143,30 @@ Deno.serve(async (req: Request) => {
         return json({ benchmark: null, error: busy ? "The price source was busy. Try again shortly." : "No listing was found under this benchmark ticker." });
       }
     }
+    if (Array.isArray(body?.underlyings)) {
+      const asOf = typeof body?.asOf === "string" && DATE_RE.test(body.asOf) ? body.asOf : null;
+      if (!asOf) return json({ error: "asOf is required" }, 400);
+      const list: Array<{ symbol: string; currency: string }> = body.underlyings
+        .filter((u: { symbol?: unknown }) => typeof u?.symbol === "string" && SYMBOL_RE.test(u.symbol as string))
+        .slice(0, 100)
+        .map((u: { symbol: string; currency?: unknown }) => ({ symbol: u.symbol, currency: typeof u.currency === "string" && CCY_RE.test(u.currency) ? u.currency : "USD" }));
+      const end = Math.floor(new Date(`${asOf}T00:00:00Z`).getTime() / 1000) + 86400;
+      const start = end - 400 * 86400;
+      const series: Record<string, Record<string, number>> = {};
+      const errors: Record<string, string> = {};
+      await inBatches(list, 5, async ({ symbol, currency }) => {
+        for (const ticker of candidates(symbol, currency)) {
+          try {
+            const s = await fetchDailyCloses(ticker, start, end);
+            if (s.length) { series[symbol] = Object.fromEntries(s.filter(([d]) => d <= asOf)); return; }
+          } catch (e) {
+            if (e instanceof Error && e.message === "price source busy") { errors[symbol] = "price source was busy; try again"; return; }
+          }
+        }
+        errors[symbol] = "no listing found under this ticker";
+      });
+      return json({ series, errors });
+    }
     const items: Array<{ symbol: string; currency: string }> = [];
     if (Array.isArray(body?.items)) {
       for (const it of body.items) {

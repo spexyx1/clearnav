@@ -1,7 +1,9 @@
-import { useMemo, useState } from 'react';
-import { Banknote, CheckCircle2, Gauge, Info, Scale, Wallet } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Banknote, CheckCircle2, Gauge, Info, Loader2, Scale, Wallet } from 'lucide-react';
 import { formatCurrency } from '../../../lib/format';
 import { byGrouping, byStrategy, exposureOf, type Balance, type Bucket } from '../../../lib/exposure';
+import { loadUnderlyings, optionExposure, type UnderlyingSeries } from '../../../lib/optionExposure';
+import { isOption } from '../../../lib/fundValuation';
 import type { Allocation, FundHolding, Grouping, Strategy } from '../../../lib/analytics';
 import { Stat } from '../history/useFunds';
 import { Empty, Pill, Section, day } from '../onboarding/ui';
@@ -18,9 +20,26 @@ const VIEWS: { id: View; label: string }[] = [
   { id: 'investment_type', label: 'Investment type' },
 ];
 
+type Underlying = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; series: UnderlyingSeries; errors: Record<string, string> };
+
 export default function ExposureTab({ holdings, balance, allocations, strategies, groupings, currency }: Props) {
   const [view, setView] = useState<View>('strategy');
+  const [showOptions, setShowOptions] = useState(false);
   const exposure = useMemo(() => exposureOf(holdings), [holdings]);
+  const asOf = balance?.asOf ?? '';
+  const optionKey = useMemo(() => holdings.filter((h) => isOption(h.assetCategory, h.symbol)).map((h) => h.symbol).sort().join('|'), [holdings]);
+  const [und, setUnd] = useState<Underlying>({ status: 'loading' });
+  useEffect(() => {
+    if (!optionKey || !asOf) return;
+    let live = true;
+    setUnd({ status: 'loading' });
+    loadUnderlyings(holdings, asOf)
+      .then((r) => { if (live) setUnd({ status: 'ready', ...r }); })
+      .catch((e: Error) => { if (live) setUnd({ status: 'error', message: e.message }); });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [optionKey, asOf]);
+  const options = useMemo(() => (und.status === 'ready' ? optionExposure(holdings, und.series, und.errors) : null), [holdings, und]);
   const buckets = useMemo(() => {
     if (!balance) return [];
     return view === 'strategy' ? byStrategy(holdings, allocations, strategies, balance) : byGrouping(holdings, groupings, balance, view);
@@ -83,11 +102,50 @@ export default function ExposureTab({ holdings, balance, allocations, strategies
               <Line label="Options written (market value)" value={money(exposure.optionsShort)} pctText={ofNav(exposure.optionsShort)} />
               <Line label="Gross" value={money(exposure.gross)} pctText={ofNav(exposure.gross)} strong />
               <Line label="Net" value={money(exposure.net)} pctText={ofNav(exposure.net)} strong />
+              {exposure.optionCount > 0 && options && (
+                <>
+                  <Line label="Option notional (gross)" value={money(options.notionalGross)} pctText={ofNav(options.notionalGross)} />
+                  <Line label="Option notional (net)" value={money(options.notionalNet)} pctText={ofNav(options.notionalNet)} />
+                  <Line label="Option delta exposure (estimated)" value={money(options.delta)} pctText={ofNav(options.delta)} />
+                  <Line label="Shares plus option delta" value={money(exposure.long + exposure.short + options.delta)} pctText={ofNav(exposure.long + exposure.short + options.delta)} strong />
+                </>
+              )}
             </div>
-            {exposure.optionCount > 0 && (
-              <p className="px-5 py-3 text-xs text-amber-300 leading-relaxed">
-                Option notional and delta exposure for {exposure.optionCount} option position{exposure.optionCount === 1 ? '' : 's'} need the underlying share prices and option sensitivities. They are shown as not yet measured rather than guessed, until the market data stage is connected.
-              </p>
+            {exposure.optionCount > 0 && und.status === 'loading' && (
+              <p className="px-5 py-3 text-xs text-slate-400 flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" />Looking up underlying share prices for option notional and delta.</p>
+            )}
+            {exposure.optionCount > 0 && und.status === 'error' && (
+              <p className="px-5 py-3 text-xs text-amber-300">{und.message} Option notional and delta are shown as unknown until then.</p>
+            )}
+            {options && (
+              <div className="px-5 py-3 space-y-2">
+                <p className="text-xs text-slate-400 leading-relaxed">
+                  Notional is underlying price times contract size times contracts. Delta is estimated from the underlying's past 12 months of price moves, with no interest or dividend assumed, so treat it as a guide.
+                  {options.unknown > 0 && <span className="text-amber-300"> {options.unknown} of {options.lines.length} option position{options.lines.length === 1 ? '' : 's'} could not be measured and {options.unknown === 1 ? 'is' : 'are'} left out of the totals.</span>}
+                </p>
+                <button onClick={() => setShowOptions((s) => !s)} className="text-xs text-cyan-300 hover:text-cyan-200 transition-colors">
+                  {showOptions ? 'Hide' : 'Show'} each option
+                </button>
+                {showOptions && (
+                  <div className="space-y-2 animate-fadeIn">
+                    {options.lines.map((l) => (
+                      <div key={l.symbol} className="rounded-lg border border-slate-800 bg-slate-900/40 px-3 py-2 text-xs">
+                        <div className="flex justify-between gap-3">
+                          <span className="text-slate-200">{l.symbol}</span>
+                          <span className="text-slate-400 tabular-nums">{l.quantity} x {l.multiplier}</span>
+                        </div>
+                        {l.reason ? <p className={l.deltaExposure == null ? 'text-amber-300 mt-1' : 'text-slate-500 mt-1'}>{l.reason}{l.notional != null && l.deltaExposure == null ? ` Notional ${money(l.notional)}.` : ''}</p> : (
+                          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 mt-1 text-slate-400 tabular-nums">
+                            <span>Underlying {l.spot?.toFixed(2)}</span><span>Strike {l.terms?.strike}</span>
+                            <span>Volatility {((l.vol ?? 0) * 100).toFixed(1)}%</span><span>Delta {l.delta?.toFixed(3)}</span>
+                            <span>Notional {money(l.notional ?? 0)}</span><span>Delta exp. {money(l.deltaExposure ?? 0)}</span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
           </Section>
 
