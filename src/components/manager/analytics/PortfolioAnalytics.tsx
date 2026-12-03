@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Camera, CheckCircle2, Coins, History, KeyRound, Layers, LineChart, Loader2, Lock, PieChart, RefreshCw, Scale, ShieldAlert, SlidersHorizontal } from 'lucide-react';
+import { AlertCircle, Camera, CheckCircle2, Coins, History, KeyRound, Landmark, Layers, LineChart, Loader2, Lock, PieChart, RefreshCw, Scale, ShieldAlert, SlidersHorizontal } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import { useAuth } from '../../../lib/auth';
 import { useTenantId } from '../../../lib/useTenantId';
@@ -21,10 +21,11 @@ import ExposureTab from './ExposureTab';
 import GainsTab from './GainsTab';
 import DataChecksTab from './DataChecksTab';
 import SnapshotsTab from './SnapshotsTab';
+import MarginTab from './MarginTab';
 import { applyHolds, detectIssues, heldMonths, loadReviews, statusOf, type Review } from '../../../lib/dataQuality';
 import { buildFigures, loadSnapshots, type Snapshot } from '../../../lib/snapshots';
 
-type Tab = 'performance' | 'gains' | 'exposure' | 'checks' | 'snapshots' | 'allocation' | 'settings' | 'access' | 'history';
+type Tab = 'performance' | 'gains' | 'exposure' | 'margin' | 'checks' | 'snapshots' | 'allocation' | 'settings' | 'access' | 'history';
 type Setup = Awaited<ReturnType<typeof loadAnalyticsSetup>>;
 
 export default function PortfolioAnalytics() {
@@ -176,6 +177,7 @@ export default function PortfolioAnalytics() {
     { id: 'performance' as const, label: 'Performance', icon: LineChart },
     { id: 'gains' as const, label: 'Gains & lots', icon: Layers },
     { id: 'exposure' as const, label: 'Allocation & exposure', icon: Scale },
+    { id: 'margin' as const, label: 'Margin & stress', icon: Landmark },
     { id: 'checks' as const, label: held.size ? `Data checks (${held.size} held)` : 'Data checks', icon: ShieldAlert },
     { id: 'snapshots' as const, label: 'Snapshots', icon: Camera },
     { id: 'allocation' as const, label: 'Strategies & splits', icon: PieChart },
@@ -261,6 +263,10 @@ export default function PortfolioAnalytics() {
             )}
             {tab === 'exposure' && (
               <ExposureTab holdings={shownHoldings} balance={shownBalance} allocations={setup.allocations} strategies={setup.strategies} groupings={setup.groupings} currency={shownCcy} />
+            )}
+            {tab === 'margin' && (
+              <MarginTab holdings={shownHoldings} balance={shownBalance} limitPct={setup.settings?.borrowing_limit_pct ?? 25} currency={shownCcy}
+                canStress={can('run_stress_tests')} provisional={!!months.length && held.has(months[months.length - 1].month)} />
             )}
             {tab === 'checks' && (
               <DataChecksTab issues={issues} reviews={reviews} tenantId={tenantId} fundId={fundId} canApprove={can('approve_data_fixes')} names={names} onChanged={reviewsChanged} />
