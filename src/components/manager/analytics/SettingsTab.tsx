@@ -22,7 +22,8 @@ export default function SettingsTab({ tenantId, fundId, settings, strategies, ca
   useEffect(() => { setTargets(Object.fromEntries(strategies.map((s) => [s.id, s.target_weight_pct === null ? '' : String(s.target_weight_pct)]))); }, [strategies]);
 
   const dirty = JSON.stringify(form) !== JSON.stringify(settings);
-  const limitsValid = form.borrowing_limit_pct > 0 && form.borrowing_limit_pct <= 100 && form.concentration_limit_pct > 0 && form.concentration_limit_pct <= 100;
+  const limitsValid = form.borrowing_limit_pct > 0 && form.borrowing_limit_pct <= 100 && form.concentration_limit_pct > 0 && form.concentration_limit_pct <= 100
+    && Number.isFinite(form.risk_free_rate_pct) && form.risk_free_rate_pct >= 0 && form.risk_free_rate_pct <= 25;
   const active = strategies.filter((s) => s.status === 'active');
   const targetSum = active.reduce((t, s) => t + (Number(targets[s.id]) || 0), 0);
 
@@ -39,7 +40,7 @@ export default function SettingsTab({ tenantId, fundId, settings, strategies, ca
   const saveSettings = () => act('settings', () => supabase.from('analytics_settings').update({
     base_currency: form.base_currency.toUpperCase(), fiscal_year_start_month: form.fiscal_year_start_month, lot_method: form.lot_method,
     borrowing_limit_pct: form.borrowing_limit_pct, concentration_limit_pct: form.concentration_limit_pct, four_eyes: form.four_eyes,
-    benchmark_symbol: form.benchmark_symbol?.trim() || null,
+    benchmark_symbol: form.benchmark_symbol?.trim() || null, risk_free_rate_pct: form.risk_free_rate_pct,
   }).eq('id', settings.id), 'Analytics settings saved.');
 
   const addStrategy = () => {
@@ -94,6 +95,9 @@ export default function SettingsTab({ tenantId, fundId, settings, strategies, ca
           <Field label="Benchmark" hint="Yahoo Finance ticker, e.g. ^AXJO (ASX 200), ^GSPC (S&P 500) or SPY">
             <input className={input} maxLength={20} value={form.benchmark_symbol ?? ''} onChange={(e) => set('benchmark_symbol', e.target.value.toUpperCase())} placeholder="Not set" />
           </Field>
+          <Field label="Cash rate for risk ratios (% a year)" hint="Hurdle for Sharpe and Sortino, e.g. the RBA cash rate">
+            <input type="number" step="0.01" min={0} max={25} className={input} value={form.risk_free_rate_pct} onChange={(e) => set('risk_free_rate_pct', Number(e.target.value))} />
+          </Field>
           <label className="sm:col-span-2 lg:col-span-3 flex items-start gap-3 rounded-lg border border-slate-700 p-4 cursor-pointer hover:border-slate-600 transition-colors">
             <input type="checkbox" className="mt-1 accent-cyan-500" checked={form.four_eyes} onChange={(e) => set('four_eyes', e.target.checked)} />
             <span>
@@ -101,7 +105,7 @@ export default function SettingsTab({ tenantId, fundId, settings, strategies, ca
               <span className="block text-xs text-slate-400 mt-0.5">When on, rule changes, limit changes and exceptions need approval from someone other than the person who made them.</span>
             </span>
           </label>
-          {!limitsValid && <div className="sm:col-span-2 lg:col-span-3"><Warning>Limits must be above 0% and no more than 100%.</Warning></div>}
+          {!limitsValid && <div className="sm:col-span-2 lg:col-span-3"><Warning>Limits must be above 0% and no more than 100%, and the cash rate between 0% and 25%.</Warning></div>}
         </fieldset>
       </Section>
 

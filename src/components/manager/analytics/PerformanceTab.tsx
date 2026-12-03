@@ -9,13 +9,14 @@ import { Stat } from '../history/useFunds';
 import { Empty, Pill, Section, day } from '../onboarding/ui';
 import { benchmarkMonths, comparePeriod, type BenchmarkState, type PeriodComparison } from '../../../lib/benchmark';
 import BenchmarkPanel from './BenchmarkPanel';
+import RiskPanel from './RiskPanel';
 
-interface Props { months: FundMonth[]; fiscalStart: number; currency: string; benchmark: BenchmarkState }
+interface Props { months: FundMonth[]; fiscalStart: number; currency: string; benchmark: BenchmarkState; riskFreePct: number }
 
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const tone = (v: number | null) => (v == null ? 'text-slate-500' : v > 0 ? 'text-emerald-300' : v < 0 ? 'text-red-300' : 'text-slate-300');
 
-export default function PerformanceTab({ months, fiscalStart, currency, benchmark }: Props) {
+export default function PerformanceTab({ months, fiscalStart, currency, benchmark, riskFreePct }: Props) {
   const periods = useMemo(() => periodsOf(months, fiscalStart), [months, fiscalStart]);
   const stats = useMemo(() => riskStats(months), [months]);
   const quarters = useMemo(() => groupReturns(months, fiscalStart, 'quarter'), [months, fiscalStart]);
@@ -84,6 +85,8 @@ export default function PerformanceTab({ months, fiscalStart, currency, benchmar
       </Section>
 
       <BenchmarkPanel state={benchmark} rows={benchRows} currency={currency} />
+
+      <RiskPanel months={months} riskFreePct={riskFreePct} />
 
       {active.bridge && <BridgeView period={active} money={money} />}
 

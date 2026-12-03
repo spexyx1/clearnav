@@ -19,7 +19,7 @@ const FIELD: Record<string, string> = {
   borrowing_limit_pct: 'Borrowing limit %', concentration_limit_pct: 'Concentration limit %', four_eyes: 'Second approval',
   benchmark_symbol: 'Benchmark', name: 'Name', description: 'Description', target_weight_pct: 'Target %', status: 'Status',
   quantity: 'Quantity', unit_cost: 'Unit cost', asset_class: 'Asset class', risk_level: 'Risk level', investment_type: 'Investment type',
-  permission: 'Permission', fund_id: 'Fund', decision: 'Decision', reason: 'Reason',
+  permission: 'Permission', fund_id: 'Fund', decision: 'Decision', reason: 'Reason', risk_free_rate_pct: 'Cash rate %',
 };
 const SKIP = new Set(['id', 'tenant_id', 'updated_at', 'updated_by', 'created_at', 'granted_at', 'granted_by', 'is_default', 'sort_order', 'decided_at', 'decided_by']);
 const PERM_LABEL = Object.fromEntries(PERMISSIONS.map((p) => [p.key, p.label]));

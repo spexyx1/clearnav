@@ -253,7 +253,7 @@ export default function PortfolioAnalytics() {
           </div>
           <div key={`${tab}-${fundId}`} className="animate-fadeIn">
             {tab === 'performance' && (
-              <PerformanceTab months={shownMonths} fiscalStart={setup.settings?.fiscal_year_start_month ?? 7} currency={shownCcy} benchmark={benchmark} />
+              <PerformanceTab months={shownMonths} fiscalStart={setup.settings?.fiscal_year_start_month ?? 7} currency={shownCcy} benchmark={benchmark} riskFreePct={Number(setup.settings?.risk_free_rate_pct ?? 0)} />
             )}
             {tab === 'gains' && book && (
               <GainsTab book={book} months={shownMonths} fiscalStart={setup.settings?.fiscal_year_start_month ?? 7} currency={shownCcy}
