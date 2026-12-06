@@ -120,6 +120,10 @@
     "verify-tenant-email": {
       "hasChanged": false,
       "hash": "cf8e553f87173a957854e242a4cad1c9328a559cfb74e6c4221aecd24bac6d96"
+    },
+    "analytics-alerts": {
+      "hasChanged": false,
+      "hash": "2a8d89d0e1cf86f64b9d6ff690bbb35cd28026b746ae02a4c2060edbd69ea5a6"
     }
   }
 }

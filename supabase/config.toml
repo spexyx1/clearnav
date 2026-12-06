@@ -148,3 +148,7 @@ verify_jwt = true
 [functions.application-signing]
 enabled = true
 verify_jwt = false
+
+[functions.analytics-alerts]
+enabled = true
+verify_jwt = true

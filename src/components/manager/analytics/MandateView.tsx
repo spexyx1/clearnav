@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
-import { CheckCircle2, HelpCircle as CircleHelp, Gauge, Lock, ShieldAlert } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ArrowDownRight, ArrowRight, ArrowUpRight, CheckCircle2, HelpCircle as CircleHelp, Gauge, Lock, ShieldAlert } from 'lucide-react';
 import { conditionText, fmtMetric, type LiveRule, type Result } from '../../../lib/rules';
+import { loadPreviousReadings, trendOf, type Trend } from '../../../lib/alerts';
 import { Pill, Section, Empty } from '../onboarding/ui';
 import { Stat } from '../history/useFunds';
 
@@ -10,15 +11,30 @@ const LOOK: Record<State, { label: string; tone: 'red' | 'amber' | 'slate' | 'gr
   breach: { label: 'Breach', tone: 'red' }, approaching: { label: 'Approaching', tone: 'amber' }, unknown: { label: 'Could not check', tone: 'slate' }, clear: { label: 'Within', tone: 'green' },
 };
 
-interface Props { rules: LiveRule[]; results: Result[]; borrowingNote: string; asOf: string }
+interface Props { rules: LiveRule[]; results: Result[]; borrowingNote: string; asOf: string; fundId: string; provisional: boolean; refreshKey: number }
 
-export default function MandateView({ rules, results, borrowingNote, asOf }: Props) {
+const TREND: Record<Trend, { label: string; icon: typeof Gauge; cls: string }> = {
+  closer: { label: 'Moving closer', icon: ArrowUpRight, cls: 'text-amber-300' },
+  steady: { label: 'Steady', icon: ArrowRight, cls: 'text-slate-400' },
+  away: { label: 'Moving away', icon: ArrowDownRight, cls: 'text-emerald-300' },
+};
+
+export default function MandateView({ rules, results, borrowingNote, asOf, fundId, provisional, refreshKey }: Props) {
   const [filter, setFilter] = useState<'all' | 'attention'>('all');
+  const [previous, setPrevious] = useState<Map<string, number | null>>(new Map());
+  useEffect(() => {
+    if (!asOf) return;
+    let live = true;
+    loadPreviousReadings(fundId, asOf).then((m) => { if (live) setPrevious(m); }).catch((e) => console.error('previous readings failed', e));
+    return () => { live = false; };
+  }, [fundId, asOf, refreshKey]);
+  const trend = (r: Result) => trendOf(r, previous.get(r.key));
   const rows = useMemo(() => rules.map((rule) => {
     const mine = results.filter((r) => r.rule.key === rule.key).sort((a, b) => ORDER[a.state] - ORDER[b.state]);
     const state: State = mine[0]?.state ?? 'unknown';
-    return { rule, state, worst: mine.filter((r) => r.state === state).slice(0, 3), count: mine.filter((r) => r.state === state).length };
-  }).sort((a, b) => ORDER[a.state] - ORDER[b.state]), [rules, results]);
+    const closer = mine.filter((r) => r.state !== 'clear' && trendOf(r, previous.get(r.key)) === 'closer').length;
+    return { rule, state, closer, worst: mine.filter((r) => r.state === state).slice(0, 3), count: mine.filter((r) => r.state === state).length };
+  }).sort((a, b) => ORDER[a.state] - ORDER[b.state]), [rules, results, previous]);
   const tally = (s: State) => rows.filter((r) => r.state === s).length;
   const shown = filter === 'all' ? rows : rows.filter((r) => r.state !== 'clear');
 
@@ -31,7 +47,7 @@ export default function MandateView({ rules, results, borrowingNote, asOf }: Pro
         <Stat icon={CircleHelp} label="Could not check" value={String(tally('unknown'))} />
       </div>
 
-      <Section title="Fund mandate" hint={`Every limit and guideline this fund follows, checked against holdings on ${asOf || 'the latest statement'}. ${borrowingNote} Trades are checked once they appear in a statement; the broker does not stop orders that would break the mandate.`}
+      <Section title="Fund mandate" hint={`Every limit and guideline this fund follows, checked against holdings on ${asOf || 'the latest statement'}. ${borrowingNote} Trades are checked once they appear in a statement; the broker does not stop orders that would break the mandate. Arrows compare each reading with the previous statement.${provisional ? ' The latest month is held for review, so no alerts are sent for it yet.' : ''}`}
         action={
           <div role="group" aria-label="Show" className="inline-flex rounded-lg border border-slate-700 p-0.5 text-xs">
             {([['all', 'All'], ['attention', 'Needs attention']] as const).map(([k, label]) => (
@@ -43,7 +59,7 @@ export default function MandateView({ rules, results, borrowingNote, asOf }: Pro
           <div className="px-5 pb-5"><Empty>{filter === 'all' ? 'No guidelines yet.' : 'Everything is within the mandate.'}</Empty></div>
         ) : (
           <ul className="divide-y divide-slate-800/60 border-t border-slate-700/60">
-            {shown.map(({ rule, state, worst, count }) => (
+            {shown.map(({ rule, state, worst, count, closer }) => (
               <li key={rule.key} className="px-5 py-4 flex flex-col sm:flex-row sm:items-start gap-3 hover:bg-slate-800/20 transition-colors">
                 <StateIcon state={state} />
                 <div className="flex-1 min-w-0">
@@ -51,6 +67,7 @@ export default function MandateView({ rules, results, borrowingNote, asOf }: Pro
                     <span className="text-sm text-white">{rule.name}</span>
                     {rule.builtin && <Lock className="w-3.5 h-3.5 text-slate-500" aria-label="Set on the Settings tab" />}
                     <Pill tone={rule.severity === 'breach' ? 'red' : 'amber'}>{rule.severity === 'breach' ? 'Hard limit' : 'Guideline'}</Pill>
+                    {closer > 0 && <span className="inline-flex items-center gap-0.5 text-xs text-amber-300"><ArrowUpRight className="w-3.5 h-3.5" />Drifting closer</span>}
                   </div>
                   <p className="text-sm text-slate-400 mt-0.5">{rule.conditions.map(conditionText).join(' and ')}</p>
                   <p className="text-xs text-slate-500 mt-0.5">Early warning at {rule.warnAt}% of the limit</p>
@@ -61,6 +78,7 @@ export default function MandateView({ rules, results, borrowingNote, asOf }: Pro
                           <span className="text-slate-200">{r.subjectLabel}</span>
                           <span className="text-slate-500">: </span>
                           {r.checks.map((c, i) => <span key={i}>{i > 0 && ', '}{fmtMetric(c.metric, c.value)}{c.met ? ' (over)' : c.near ? ' (close)' : ''}</span>)}
+                          <TrendMark trend={trend(r)} />
                         </li>
                       ))}
                       {count > worst.length && <li className="text-xs text-slate-500">and {count - worst.length} more</li>}
@@ -75,6 +93,12 @@ export default function MandateView({ rules, results, borrowingNote, asOf }: Pro
       </Section>
     </div>
   );
+}
+
+function TrendMark({ trend }: { trend: Trend | null }) {
+  if (!trend) return null;
+  const t = TREND[trend];
+  return <span className={`inline-flex items-center gap-0.5 ml-2 ${t.cls}`} title={`${t.label} since the previous statement`}><t.icon className="w-3 h-3" />{t.label}</span>;
 }
 
 function StateIcon({ state }: { state: State }) {

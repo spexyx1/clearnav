@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Camera, CheckCircle2, Coins, History, KeyRound, Landmark, Gavel, Layers, LineChart, Loader2, Lock, PieChart, RefreshCw, Scale, Shield, ShieldAlert, SlidersHorizontal } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import { useAuth } from '../../../lib/auth';
@@ -24,6 +24,8 @@ import SnapshotsTab from './SnapshotsTab';
 import MarginTab from './MarginTab';
 import RulesTab from './RulesTab';
 import ProtectionTab from './ProtectionTab';
+import AlertBell from './AlertBell';
+import { recordReadings, sendPendingEmails } from '../../../lib/alerts';
 import { useOptionExposure } from '../../../lib/useOptionExposure';
 import { assessProtection, loadProtections, protectionFigures, type ProtectionRow } from '../../../lib/protection';
 import { builtinRules, liveRules, loadRules, register, runRules, type BreachReview, type RuleRow } from '../../../lib/rules';
@@ -53,6 +55,9 @@ export default function PortfolioAnalytics() {
   const [currency, setCurrency] = useState('USD');
   const [names, setNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [loadedFor, setLoadedFor] = useState('');
+  const [alertTick, setAlertTick] = useState(0);
+  const recorded = useRef('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
@@ -66,6 +71,7 @@ export default function PortfolioAnalytics() {
   const load = useCallback(async () => {
     if (!tenantId || !fundId) return;
     setLoading(true);
+    setLoadedFor('');
     setError('');
     try {
       const a = await loadAccess(tenantId, fundId);
@@ -95,6 +101,7 @@ export default function PortfolioAnalytics() {
       setHoldings(fundHoldings(v));
       setCurrency(fund.data?.base_currency || 'USD');
       setNames(Object.fromEntries((staff.data ?? []).map((p) => [p.auth_user_id, p.full_name || p.email])));
+      setLoadedFor(fundId);
     } catch (e) {
       console.error('portfolio analytics load failed', e);
       setError('Could not load portfolio analytics. Please try again.');
@@ -196,6 +203,20 @@ export default function PortfolioAnalytics() {
     borrowingLimitPct: setup.settings?.borrowing_limit_pct ?? 25, protection, optionDeltaPct,
   }) : []), [balance, holdings, setup, builtins, live, protection, optionDeltaPct]);
   const breachEntries = useMemo(() => register(ruleResults, breachReviews, balance?.asOf ?? today(), today()), [ruleResults, breachReviews, balance?.asOf]);
+  const latestHeld = !!months.length && held.has(months[months.length - 1].month);
+  useEffect(() => {
+    const asOf = balance?.asOf;
+    if (!tenantId || !fundId || loadedFor !== fundId || !asOf || latestHeld || !ruleResults.length || optionState.status === 'loading') return;
+    const sig = `${fundId}|${asOf}|${ruleResults.map((r) => `${r.key}:${r.state}`).join(',')}`;
+    if (recorded.current === sig) return;
+    recorded.current = sig;
+    recordReadings(tenantId, fundId, asOf, ruleResults)
+      .then(async (created) => {
+        setAlertTick((t) => t + 1);
+        if (created > 0) { await sendPendingEmails(tenantId); setAlertTick((t) => t + 1); }
+      })
+      .catch((e) => { console.error('mandate readings failed', e); recorded.current = ''; });
+  }, [tenantId, fundId, loadedFor, balance?.asOf, latestHeld, ruleResults, optionState.status]);
   const openBreaches = breachEntries.filter((e) => e.flag !== 'cleared' && (e.status === 'new' || e.status === 'acknowledged' || e.status === 'investigating')).length;
 
   const rulesChanged = async (msg: string) => {
@@ -248,6 +269,7 @@ export default function PortfolioAnalytics() {
             ))}
           </div>
         )}
+        {tenantId && user && <AlertBell tenantId={tenantId} userId={user.id} funds={funds} refreshKey={alertTick} onOpenFund={(id) => { setFundId(id); setTab('rules'); setMessage(''); }} />}
         <button onClick={load} disabled={loading} title="Reload" aria-label="Reload" className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition">
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
         </button>
@@ -321,7 +343,7 @@ export default function PortfolioAnalytics() {
             )}
             {tab === 'rules' && setup.settings && (
               <RulesTab rules={ruleRows} builtins={builtins} live={live} settings={setup.settings} results={ruleResults} entries={breachEntries} tenantId={tenantId} fundId={fundId} userId={user.id}
-                asOf={balance?.asOf ?? ''} provisional={!!months.length && held.has(months[months.length - 1].month)}
+                asOf={balance?.asOf ?? ''} provisional={latestHeld} isAdmin={access.isAdmin} alertTick={alertTick}
                 can={{ editRules: can('edit_rules'), approveRules: can('approve_rules_limits'), approveExceptions: can('approve_exceptions') }} names={names} onChanged={rulesChanged} />
             )}
             {tab === 'checks' && (
