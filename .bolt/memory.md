@@ -19,31 +19,26 @@
 - Sectioned screen layouts; holdings list with click-to-split; bar visualizations of strategy share vs target; settings pre-fill defaults; permission matrices as tick boxes per person per fund.
 - Access enforced at system level (blocked, not hidden).
 - Currency switch (AUD vs statement currency, default AUD) atop Portfolio Analytics; applies across tabs.
-- Stops & hedges tab: per-holding stop presence, hedge status (Yes/No/Unknown), distance to stop, covered portion.
-- Mandate UX (built): Rules & breaches opens on a "Mandate" view listing every guideline with current reading and status (Within / Approaching / Breach / Could not check) plus summary counts; "Approaching" badge; early-warning field in rule editor; per-card icons (Stat icon).
+- Mandate UX: Rules & breaches opens on a "Mandate" view listing every guideline with current reading and status (Within / Approaching / Breach / Could not check) plus summary counts; "Approaching" badge; per-card icons (Stat icon).
+- Drift alert UX (built): notification bell atop Portfolio Analytics with unread alert counts; per-guideline trend indicator (moving closer / steady / moving away); alert log view under Rules & breaches showing recipients and email delivery status; per-person email preferences screen.
 
 ## Decisions, constraints & rationale
 
-- Schema for permissions, settings, strategies, allocations, groupings, audit trail, stops/hedges; tenants table reference corrected.
+- Schema for permissions, settings, strategies, allocations, groupings, audit trail, stops/hedges, mandates, alerts; tenants table reference corrected.
 - Five standard strategies; splits validated against fund holdings. Default settings: AUD, July–June FY, FIFO, 25% borrowing, 5% concentration.
-- Only owners/admins change limits or team access; nine permissions per person, per all/single funds.
-- Audit trail permanent; second-person approval toggle off by default. Membership-access check hardened.
+- Only owners/admins change limits or team access; nine permissions per person, per all/single funds. Audit trail permanent; second-person approval toggle off by default.
 - AUD conversion via daily Yahoo Finance FX: balances at own date, flows at movement date, lots at trade date, income at month-end; AUD returns include currency movement; FX failure → notice, figures stay in statement currency.
 - Rules & breaches: 5% concentration and 25% borrowing always run; at-limit counts as within; custom rules up to five AND-ed conditions with versioned approvals; changes via secure server-side functions; breach lifecycle New → Acknowledged → Investigating → Approved exception → Resolved with notes; exceptions ≤1 year; escalation display-only (3/7/10 days); re-resolved breaches resurface; missing figures = "Unknown"/"Could not check", never passing.
-- Stops & hedges: hedges auto-detected from options (put on owned / call on short); unpriceable → "Unknown"; manual stops/outside hedges need "Edit rules" permission; approval check valid 31 days, edits clear it; price at/below stop → "Unknown"; rules can reference protection.
-- **Mandates — phase 1 implemented (rules engine extended, not a second system):**
-  - Borrowing measure choice per fund: net value, total assets, or both (settles earlier open question).
-  - Early-warning zone at 80% of limit (default, owner/admin configurable in Settings; per-guideline override possible).
-  - New guideline types: group limits (asset class, risk, investment type), max holdings count, option exposure limits — atop existing cash/strategy/borrowing/protection checks; approval flow unchanged.
-  - Mandate versions kept with author/timestamp; template apply/diff, drift trends, notifications, and trade checks are planned next phases.
-  - Constraint: IB statements show trades post-execution — mandates flag, not block; "what if" check covers pre-trade testing.
-- Settings saves via per-column permissions; new columns added accordingly; change-history labels updated.
+- **Mandates (phase 1, extended rules engine):** borrowing measured by net value, total assets, or both; early-warning zone 80% of limit (default, owner/admin configurable, per-guideline override); added group limits (asset class, risk, investment type), max holdings count, option exposure limits; versions kept with author/timestamp. IB statements show trades post-execution — mandates flag, not block; "what if" check planned for pre-trade testing.
+- **Drift alerts (phase 2, built):** alerts on new breaches, approaching limits, returns within limits, escalations. Raised when someone opens fund analytics after a new statement — no background job yet. No alerts on held months. In-app bell + email (sent immediately for breaches/escalations). Each person chooses alert types, email all/none, and can mute individual funds. Alert log permanent (recipients + delivery status). Rule-ID format mismatch between storage and alert logic found in dry-run testing and fixed.
+- Unanswered-question defaults adopted: alerts go to owners, admins and anyone with fund access (no external parties); each fund keeps its own copy of templates.
+- Settings saves via per-column permissions; change-history labels updated.
 
 ## Open questions & assumptions
 
-- Awaiting user answers (asked): (1) do template updates flow to applied funds after approval, or does each fund keep its copy until manually updated? (2) who receives alerts — owners/admins only, all fund access, or external parties (e.g., compliance consultant)?
-- Is 80% default early-warning threshold acceptable vs per-guideline configurability (per-guideline override built, default pending confirmation)?
-- Stops & hedges and Rules & breaches screens untested with real fund data; AUD conversion verified on samples only.
+- User has not confirmed the adopted defaults: (1) template copies per fund vs auto-propagation after approval; (2) alert recipients — current default is owners/admins/all fund access, no external parties (e.g. compliance consultant).
+- Is 80% default early-warning threshold acceptable? (Per-guideline override built; default pending confirmation.)
+- Drift alerts, Stops & hedges and Rules & breaches screens untested with real fund data; no alert emails actually delivered yet; AUD conversion verified on samples only.
 - Cash excluded from strategy totals this phase; next: gains, returns, cash/liabilities allocation.
-- Next planned phases: templates, bell + email notifications, trade checks on statement arrival, "what if" check; option exposure notional/delta figures; holding back suspect statement data.
+- Next planned phases: background checking of funds (currently alert-only on open), mandate templates, "what if" pre-trade check, option exposure notional/delta figures, holding back suspect statement data.
 - Assumes IB holdings data structured per share class. CRM Dashboard warning predates this work; not addressed.
