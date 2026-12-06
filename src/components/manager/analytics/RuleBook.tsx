@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react';
 import { ChevronDown, Lock, Plus, Trash2 } from 'lucide-react';
-import { METRICS, OPS, conditionText, decideRule, proposeRule, retireRule, type Condition, type LiveRule, type Metric, type Op, type Result, type RuleRow } from '../../../lib/rules';
+import { GROUP_KINDS, METRICS, OPS, conditionText, decideRule, proposeRule, retireRule, type Condition, type GroupKind, type LiveRule, type Metric, type Op, type Result, type RuleRow } from '../../../lib/rules';
 import { Button, Empty, Field, Modal, Pill, Section, Warning, day, input } from '../onboarding/ui';
 
 interface Props {
   rules: RuleRow[]; builtins: LiveRule[]; results: Result[]; tenantId: string; fundId: string; userId: string; fourEyes: boolean;
-  canEdit: boolean; canApprove: boolean; names: Record<string, string>; onChanged: (msg: string) => void;
+  canEdit: boolean; canApprove: boolean; defaultWarnAt: number; names: Record<string, string>; onChanged: (msg: string) => void;
 }
 
 const STATUS_TONE: Record<RuleRow['status'], 'green' | 'amber' | 'slate' | 'red'> = { active: 'green', pending: 'amber', superseded: 'slate', rejected: 'red', retired: 'slate' };
@@ -14,7 +14,7 @@ const STATUS_TEXT: Record<RuleRow['status'], string> = { active: 'Live', pending
 type Draft = { ruleKey: string | null; base?: RuleRow };
 type Decision = { row: RuleRow; kind: 'approve' | 'reject' | 'retire' };
 
-export default function RuleBook({ rules, builtins, results, tenantId, fundId, userId, fourEyes, canEdit, canApprove, names, onChanged }: Props) {
+export default function RuleBook({ rules, builtins, results, tenantId, fundId, userId, fourEyes, canEdit, canApprove, defaultWarnAt, names, onChanged }: Props) {
   const groups = useMemo(() => {
     const m = new Map<string, RuleRow[]>();
     for (const r of rules) m.set(r.rule_key, [...(m.get(r.rule_key) ?? []), r]);
@@ -24,6 +24,7 @@ export default function RuleBook({ rules, builtins, results, tenantId, fundId, u
   const [decision, setDecision] = useState<Decision | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const breaches = (key: string) => results.filter((r) => r.rule.key === key && r.state === 'breach').length;
+  const approaching = (key: string) => results.filter((r) => r.rule.key === key && r.state === 'approaching').length;
   const pendingCount = rules.filter((r) => r.status === 'pending').length;
 
   return (
@@ -37,7 +38,7 @@ export default function RuleBook({ rules, builtins, results, tenantId, fundId, u
                 <div className="flex flex-wrap items-center gap-2"><span className="text-sm text-white">{b.name}</span><Pill tone="red">Breach</Pill></div>
                 <p className="text-sm text-slate-400 mt-0.5">Breaches when {conditionText(b.conditions[0]).toLowerCase()}</p>
               </div>
-              <BreachCount n={breaches(b.key)} />
+              <BreachCount n={breaches(b.key)} near={approaching(b.key)} />
             </div>
           ))}
         </div>
@@ -70,7 +71,7 @@ export default function RuleBook({ rules, builtins, results, tenantId, fundId, u
                       {live ? <Conditions row={live} /> : <p className="text-xs text-slate-500 mt-1">Not checked until approved.</p>}
                     </div>
                     <div className="flex flex-wrap gap-2 shrink-0 items-center">
-                      {live && <BreachCount n={breaches(key)} />}
+                      {live && <BreachCount n={breaches(key)} near={approaching(key)} />}
                       {canEdit && !pending && <Button tone="quiet" onClick={() => setDraft({ ruleKey: key, base: live ?? head })}>{live ? 'Change' : 'Propose again'}</Button>}
                       {canApprove && live && <Button tone="quiet" onClick={() => setDecision({ row: live, kind: 'retire' })}>Retire</Button>}
                       <button onClick={() => setOpen(open === key ? null : key)} aria-label="Show versions" className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition">
@@ -115,8 +116,8 @@ export default function RuleBook({ rules, builtins, results, tenantId, fundId, u
       </Section>
 
       {draft && (
-        <RuleEditor base={draft.base} onClose={() => setDraft(null)} onSave={async (name, description, conditions, severity) => {
-          await proposeRule(tenantId, fundId, draft.ruleKey, name, description, conditions, severity);
+        <RuleEditor base={draft.base} defaultWarnAt={defaultWarnAt} onClose={() => setDraft(null)} onSave={async (name, description, conditions, severity, warnAt) => {
+          await proposeRule(tenantId, fundId, draft.ruleKey, name, description, conditions, severity, warnAt);
           setDraft(null);
           onChanged('Rule sent for approval. It is not checked until someone approves it.');
         }} />
@@ -133,8 +134,10 @@ export default function RuleBook({ rules, builtins, results, tenantId, fundId, u
   );
 }
 
-function BreachCount({ n }: { n: number }) {
-  return n ? <Pill tone="red">{n} breaching</Pill> : <Pill tone="green">Within limit</Pill>;
+function BreachCount({ n, near }: { n: number; near: number }) {
+  if (n) return <Pill tone="red">{n} breaching</Pill>;
+  if (near) return <Pill tone="amber">{near} approaching</Pill>;
+  return <Pill tone="green">Within limit</Pill>;
 }
 
 function Conditions({ row }: { row: RuleRow }) {
@@ -144,32 +147,44 @@ function Conditions({ row }: { row: RuleRow }) {
       <ul className="mt-1 space-y-0.5">
         {row.conditions.map((c, i) => <li key={i} className="text-sm text-slate-300">{i > 0 && <span className="text-slate-500">and </span>}{conditionText(c)}</li>)}
       </ul>
+      {row.warn_at_pct != null && <p className="text-xs text-slate-500 mt-1">Early warning at {row.warn_at_pct}% of the limit</p>}
     </>
   );
 }
 
 const METRIC_KEYS = Object.keys(METRICS) as Metric[];
+type Row = { metric: Metric; op: Op; value: string; group: GroupKind };
 
-function RuleEditor({ base, onClose, onSave }: {
-  base?: RuleRow; onClose: () => void;
-  onSave: (name: string, description: string, conditions: Condition[], severity: 'breach' | 'warning') => Promise<void>;
+function RuleEditor({ base, defaultWarnAt, onClose, onSave }: {
+  base?: RuleRow; defaultWarnAt: number; onClose: () => void;
+  onSave: (name: string, description: string, conditions: Condition[], severity: 'breach' | 'warning', warnAt: number | null) => Promise<void>;
 }) {
   const [name, setName] = useState(base?.name ?? '');
   const [description, setDescription] = useState(base?.description ?? '');
   const [severity, setSeverity] = useState<'breach' | 'warning'>(base?.severity ?? 'breach');
-  const [rows, setRows] = useState<{ metric: Metric; op: Op; value: string }[]>(base?.conditions.map((c) => ({ ...c, value: String(c.value) })) ?? [{ metric: 'holding.weight_pct', op: '>', value: '' }]);
+  const [warnAt, setWarnAt] = useState(base?.warn_at_pct == null ? '' : String(base.warn_at_pct));
+  const [rows, setRows] = useState<Row[]>(base?.conditions.map((c) => ({ metric: c.metric, op: c.op, value: String(c.value), group: c.group ?? 'asset_class' })) ?? [{ metric: 'holding.weight_pct', op: '>', value: '', group: 'asset_class' }]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const scopes = new Set(rows.map((r) => METRICS[r.metric].scope));
-  const mixed = scopes.has('holding') && scopes.has('strategy');
-  const numbersOk = rows.every((r) => r.value.trim() !== '' && Number.isFinite(Number(r.value)) && Math.abs(Number(r.value)) <= 1000 && (r.metric !== 'holding.has_stop' || ['0', '1'].includes(r.value.trim())));
-  const valid = name.trim().length >= 3 && rows.length >= 1 && rows.length <= 5 && numbersOk && !mixed;
-  const set = (i: number, patch: Partial<(typeof rows)[number]>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const scopes = new Set(rows.map((r) => METRICS[r.metric].scope).filter((s) => s !== 'fund'));
+  const mixed = scopes.size > 1;
+  const groupKinds = new Set(rows.filter((r) => r.metric === 'group.weight_pct').map((r) => r.group));
+  const numberOk = (r: Row) => {
+    const v = Number(r.value);
+    if (r.value.trim() === '' || !Number.isFinite(v)) return false;
+    if (r.metric === 'holding.has_stop') return ['0', '1'].includes(r.value.trim());
+    if (r.metric === 'fund.holdings_count') return Number.isInteger(v) && v >= 0 && v <= 100000;
+    return Math.abs(v) <= 1000;
+  };
+  const warnOk = warnAt.trim() === '' || (Number(warnAt) >= 50 && Number(warnAt) <= 99);
+  const valid = name.trim().length >= 3 && rows.length >= 1 && rows.length <= 5 && rows.every(numberOk) && !mixed && groupKinds.size <= 1 && warnOk;
+  const set = (i: number, patch: Partial<Row>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   const save = async () => {
     setSaving(true);
     setError('');
-    try { await onSave(name.trim(), description.trim(), rows.map((r) => ({ metric: r.metric, op: r.op, value: Number(r.value) })), severity); }
+    const conditions: Condition[] = rows.map((r) => (r.metric === 'group.weight_pct' ? { metric: r.metric, op: r.op, value: Number(r.value), group: r.group } : { metric: r.metric, op: r.op, value: Number(r.value) }));
+    try { await onSave(name.trim(), description.trim(), conditions, severity, warnAt.trim() === '' ? null : Number(warnAt)); }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not save. Please try again.'); setSaving(false); }
   };
 
@@ -184,26 +199,35 @@ function RuleEditor({ base, onClose, onSave }: {
               <select className={`${input} sm:flex-1`} value={r.metric} onChange={(e) => set(i, { metric: e.target.value as Metric })}>
                 {METRIC_KEYS.map((m) => <option key={m} value={m}>{METRICS[m].label}</option>)}
               </select>
+              {r.metric === 'group.weight_pct' && (
+                <select className={`${input} sm:w-40`} value={r.group} onChange={(e) => set(i, { group: e.target.value as GroupKind })} aria-label="Group by">
+                  {(Object.keys(GROUP_KINDS) as GroupKind[]).map((g) => <option key={g} value={g}>by {GROUP_KINDS[g]}</option>)}
+                </select>
+              )}
               <select className={`${input} sm:w-36`} value={r.op} onChange={(e) => set(i, { op: e.target.value as Op })}>
                 {(Object.keys(OPS) as Op[]).map((o) => <option key={o} value={o}>{OPS[o]}</option>)}
               </select>
               <div className="flex gap-2">
-                <input className={`${input} sm:w-24`} inputMode="decimal" value={r.value} onChange={(e) => set(i, { value: e.target.value })} placeholder={r.metric === 'strategy.drift_pct' ? 'points' : r.metric === 'holding.has_stop' ? '0 or 1' : '%'} aria-label="Value" />
+                <input className={`${input} sm:w-24`} inputMode="decimal" value={r.value} onChange={(e) => set(i, { value: e.target.value })} placeholder={r.metric === 'strategy.drift_pct' ? 'points' : r.metric === 'holding.has_stop' ? '0 or 1' : r.metric === 'fund.holdings_count' ? 'count' : '%'} aria-label="Value" />
                 <button onClick={() => setRows(rows.filter((_, j) => j !== i))} disabled={rows.length === 1} aria-label="Remove condition" className="p-2 rounded-lg text-slate-400 hover:text-red-300 hover:bg-slate-800 disabled:opacity-30 transition">
                   <Trash2 className="w-4 h-4" />
                 </button>
               </div>
             </div>
           ))}
-          {rows.length < 5 && <Button tone="quiet" onClick={() => setRows([...rows, { metric: 'fund.loan_to_nlv_pct', op: '>', value: '' }])}><Plus className="w-4 h-4" />Add condition</Button>}
+          {rows.length < 5 && <Button tone="quiet" onClick={() => setRows([...rows, { metric: 'fund.loan_to_nlv_pct', op: '>', value: '', group: 'asset_class' }])}><Plus className="w-4 h-4" />Add condition</Button>}
         </div>
       </Field>
-      {mixed && <Warning>A rule can check single holdings or strategies, not both. Fund-wide figures can be combined with either.</Warning>}
+      {mixed && <Warning>A rule can check single holdings, strategies or groups, but only one of those at a time. Fund-wide figures can be combined with any of them.</Warning>}
+      {groupKinds.size > 1 && <Warning>Use one kind of group per rule, for example asset class or risk level.</Warning>}
       <Field label="When it happens, record it as">
         <select className={input} value={severity} onChange={(e) => setSeverity(e.target.value as 'breach' | 'warning')}>
           <option value="breach">Breach</option>
           <option value="warning">Warning</option>
         </select>
+      </Field>
+      <Field label="Early warning at (% of the limit)" hint={`Optional. Leave blank to use the fund default of ${defaultWarnAt}%. Between 50 and 99.`}>
+        <input className={input} inputMode="decimal" value={warnAt} onChange={(e) => setWarnAt(e.target.value)} placeholder={String(defaultWarnAt)} />
       </Field>
       {error && <p className="text-sm text-red-300">{error}</p>}
       <div className="flex justify-end gap-2">

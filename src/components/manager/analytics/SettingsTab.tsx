@@ -23,7 +23,8 @@ export default function SettingsTab({ tenantId, fundId, settings, strategies, ca
 
   const dirty = JSON.stringify(form) !== JSON.stringify(settings);
   const limitsValid = form.borrowing_limit_pct > 0 && form.borrowing_limit_pct <= 100 && form.concentration_limit_pct > 0 && form.concentration_limit_pct <= 100
-    && Number.isFinite(form.risk_free_rate_pct) && form.risk_free_rate_pct >= 0 && form.risk_free_rate_pct <= 25;
+    && Number.isFinite(form.risk_free_rate_pct) && form.risk_free_rate_pct >= 0 && form.risk_free_rate_pct <= 25
+    && form.warn_at_pct >= 50 && form.warn_at_pct <= 99;
   const active = strategies.filter((s) => s.status === 'active');
   const targetSum = active.reduce((t, s) => t + (Number(targets[s.id]) || 0), 0);
 
@@ -41,6 +42,7 @@ export default function SettingsTab({ tenantId, fundId, settings, strategies, ca
     base_currency: form.base_currency.toUpperCase(), fiscal_year_start_month: form.fiscal_year_start_month, lot_method: form.lot_method,
     borrowing_limit_pct: form.borrowing_limit_pct, concentration_limit_pct: form.concentration_limit_pct, four_eyes: form.four_eyes,
     benchmark_symbol: form.benchmark_symbol?.trim() || null, risk_free_rate_pct: form.risk_free_rate_pct,
+    borrowing_measure: form.borrowing_measure, warn_at_pct: form.warn_at_pct,
   }).eq('id', settings.id), 'Analytics settings saved.');
 
   const addStrategy = () => {
@@ -89,6 +91,16 @@ export default function SettingsTab({ tenantId, fundId, settings, strategies, ca
           <Field label="Borrowing limit (% of fund value)" hint="Loan balance above this is a breach">
             <input type="number" step="0.01" min={0} max={100} className={input} value={form.borrowing_limit_pct} onChange={(e) => set('borrowing_limit_pct', Number(e.target.value))} />
           </Field>
+          <Field label="Borrowing limit applies to" hint="Which borrowing measure the fund's mandate is written against">
+            <select className={input} value={form.borrowing_measure} onChange={(e) => set('borrowing_measure', e.target.value as Settings['borrowing_measure'])}>
+              <option value="both">Net value and total assets</option>
+              <option value="nlv">Net value only</option>
+              <option value="aum">Total assets only</option>
+            </select>
+          </Field>
+          <Field label="Early warning at (% of a limit)" hint="Readings this close to a limit show as Approaching">
+            <input type="number" step="1" min={50} max={99} className={input} value={form.warn_at_pct} onChange={(e) => set('warn_at_pct', Number(e.target.value))} />
+          </Field>
           <Field label="Concentration limit per holding (%)" hint="Breach only when strictly above this, per strategy">
             <input type="number" step="0.01" min={0} max={100} className={input} value={form.concentration_limit_pct} onChange={(e) => set('concentration_limit_pct', Number(e.target.value))} />
           </Field>
@@ -105,7 +117,7 @@ export default function SettingsTab({ tenantId, fundId, settings, strategies, ca
               <span className="block text-xs text-slate-400 mt-0.5">When on, rule changes, limit changes and exceptions need approval from someone other than the person who made them.</span>
             </span>
           </label>
-          {!limitsValid && <div className="sm:col-span-2 lg:col-span-3"><Warning>Limits must be above 0% and no more than 100%, and the cash rate between 0% and 25%.</Warning></div>}
+          {!limitsValid && <div className="sm:col-span-2 lg:col-span-3"><Warning>Limits must be above 0% and no more than 100%, the cash rate between 0% and 25%, and the early warning between 50% and 99%.</Warning></div>}
         </fieldset>
       </Section>
 

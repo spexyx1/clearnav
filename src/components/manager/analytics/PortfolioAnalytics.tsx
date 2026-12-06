@@ -185,10 +185,16 @@ export default function PortfolioAnalytics() {
   const optionState = useOptionExposure(shownHoldings, shownBalance?.asOf ?? '');
   const protectionList = useMemo(() => assessProtection(shownHoldings, protections, optionState.status === 'ready' ? optionState.totals : null, optionState.status === 'loading', today()), [shownHoldings, protections, optionState]);
   const protection = useMemo(() => protectionFigures(protectionList), [protectionList]);
-  const ruleResults = useMemo(() => (balance && setup ? runRules([...builtins, ...liveRules(ruleRows)], {
+  const optionDeltaPct = useMemo(() => {
+    if (optionState.status === 'none') return 0;
+    if (optionState.status !== 'ready' || optionState.totals.unknown > 0 || !shownBalance || shownBalance.nav <= 0.01) return null;
+    return (Math.abs(optionState.totals.delta) / shownBalance.nav) * 100;
+  }, [optionState, shownBalance]);
+  const live = useMemo(() => liveRules(ruleRows, setup?.settings?.warn_at_pct ?? 80), [ruleRows, setup?.settings?.warn_at_pct]);
+  const ruleResults = useMemo(() => (balance && setup ? runRules([...builtins, ...live], {
     balance, holdings, allocations: setup.allocations, strategies: setup.strategies, groupings: setup.groupings,
-    borrowingLimitPct: setup.settings?.borrowing_limit_pct ?? 25, protection,
-  }) : []), [balance, holdings, setup, builtins, ruleRows, protection]);
+    borrowingLimitPct: setup.settings?.borrowing_limit_pct ?? 25, protection, optionDeltaPct,
+  }) : []), [balance, holdings, setup, builtins, live, protection, optionDeltaPct]);
   const breachEntries = useMemo(() => register(ruleResults, breachReviews, balance?.asOf ?? today(), today()), [ruleResults, breachReviews, balance?.asOf]);
   const openBreaches = breachEntries.filter((e) => e.flag !== 'cleared' && (e.status === 'new' || e.status === 'acknowledged' || e.status === 'investigating')).length;
 
@@ -313,9 +319,9 @@ export default function PortfolioAnalytics() {
                 tenantId={tenantId} fundId={fundId} userId={user.id} fourEyes={!!setup.settings?.four_eyes}
                 canRecord={can('edit_rules')} canVerify={can('approve_rules_limits')} names={names} onChanged={protectionChanged} />
             )}
-            {tab === 'rules' && (
-              <RulesTab rules={ruleRows} builtins={builtins} results={ruleResults} entries={breachEntries} tenantId={tenantId} fundId={fundId} userId={user.id}
-                asOf={balance?.asOf ?? ''} provisional={!!months.length && held.has(months[months.length - 1].month)} fourEyes={!!setup.settings?.four_eyes}
+            {tab === 'rules' && setup.settings && (
+              <RulesTab rules={ruleRows} builtins={builtins} live={live} settings={setup.settings} results={ruleResults} entries={breachEntries} tenantId={tenantId} fundId={fundId} userId={user.id}
+                asOf={balance?.asOf ?? ''} provisional={!!months.length && held.has(months[months.length - 1].month)}
                 can={{ editRules: can('edit_rules'), approveRules: can('approve_rules_limits'), approveExceptions: can('approve_exceptions') }} names={names} onChanged={rulesChanged} />
             )}
             {tab === 'checks' && (

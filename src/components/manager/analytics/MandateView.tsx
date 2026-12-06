@@ -1,0 +1,86 @@
+import { useMemo, useState } from 'react';
+import { CheckCircle2, HelpCircle as CircleHelp, Gauge, Lock, ShieldAlert } from 'lucide-react';
+import { conditionText, fmtMetric, type LiveRule, type Result } from '../../../lib/rules';
+import { Pill, Section, Empty } from '../onboarding/ui';
+import { Stat } from '../history/useFunds';
+
+type State = Result['state'];
+const ORDER: Record<State, number> = { breach: 0, approaching: 1, unknown: 2, clear: 3 };
+const LOOK: Record<State, { label: string; tone: 'red' | 'amber' | 'slate' | 'green' }> = {
+  breach: { label: 'Breach', tone: 'red' }, approaching: { label: 'Approaching', tone: 'amber' }, unknown: { label: 'Could not check', tone: 'slate' }, clear: { label: 'Within', tone: 'green' },
+};
+
+interface Props { rules: LiveRule[]; results: Result[]; borrowingNote: string; asOf: string }
+
+export default function MandateView({ rules, results, borrowingNote, asOf }: Props) {
+  const [filter, setFilter] = useState<'all' | 'attention'>('all');
+  const rows = useMemo(() => rules.map((rule) => {
+    const mine = results.filter((r) => r.rule.key === rule.key).sort((a, b) => ORDER[a.state] - ORDER[b.state]);
+    const state: State = mine[0]?.state ?? 'unknown';
+    return { rule, state, worst: mine.filter((r) => r.state === state).slice(0, 3), count: mine.filter((r) => r.state === state).length };
+  }).sort((a, b) => ORDER[a.state] - ORDER[b.state]), [rules, results]);
+  const tally = (s: State) => rows.filter((r) => r.state === s).length;
+  const shown = filter === 'all' ? rows : rows.filter((r) => r.state !== 'clear');
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <Stat icon={CheckCircle2} label="Within mandate" value={String(tally('clear'))} />
+        <Stat icon={Gauge} label="Approaching a limit" value={String(tally('approaching'))} warn={tally('approaching') > 0} />
+        <Stat icon={ShieldAlert} label="In breach" value={String(tally('breach'))} warn={tally('breach') > 0} />
+        <Stat icon={CircleHelp} label="Could not check" value={String(tally('unknown'))} />
+      </div>
+
+      <Section title="Fund mandate" hint={`Every limit and guideline this fund follows, checked against holdings on ${asOf || 'the latest statement'}. ${borrowingNote} Trades are checked once they appear in a statement; the broker does not stop orders that would break the mandate.`}
+        action={
+          <div role="group" aria-label="Show" className="inline-flex rounded-lg border border-slate-700 p-0.5 text-xs">
+            {([['all', 'All'], ['attention', 'Needs attention']] as const).map(([k, label]) => (
+              <button key={k} onClick={() => setFilter(k)} className={`px-3 py-1 rounded-md transition-colors ${filter === k ? 'bg-cyan-500/15 text-cyan-200' : 'text-slate-400 hover:text-white'}`}>{label}</button>
+            ))}
+          </div>
+        }>
+        {!shown.length ? (
+          <div className="px-5 pb-5"><Empty>{filter === 'all' ? 'No guidelines yet.' : 'Everything is within the mandate.'}</Empty></div>
+        ) : (
+          <ul className="divide-y divide-slate-800/60 border-t border-slate-700/60">
+            {shown.map(({ rule, state, worst, count }) => (
+              <li key={rule.key} className="px-5 py-4 flex flex-col sm:flex-row sm:items-start gap-3 hover:bg-slate-800/20 transition-colors">
+                <StateIcon state={state} />
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm text-white">{rule.name}</span>
+                    {rule.builtin && <Lock className="w-3.5 h-3.5 text-slate-500" aria-label="Set on the Settings tab" />}
+                    <Pill tone={rule.severity === 'breach' ? 'red' : 'amber'}>{rule.severity === 'breach' ? 'Hard limit' : 'Guideline'}</Pill>
+                  </div>
+                  <p className="text-sm text-slate-400 mt-0.5">{rule.conditions.map(conditionText).join(' and ')}</p>
+                  <p className="text-xs text-slate-500 mt-0.5">Early warning at {rule.warnAt}% of the limit</p>
+                  {state !== 'clear' && worst.length > 0 && (
+                    <ul className="mt-2 space-y-1">
+                      {worst.map((r) => (
+                        <li key={r.key} className="text-xs text-slate-300">
+                          <span className="text-slate-200">{r.subjectLabel}</span>
+                          <span className="text-slate-500">: </span>
+                          {r.checks.map((c, i) => <span key={i}>{i > 0 && ', '}{fmtMetric(c.metric, c.value)}{c.met ? ' (over)' : c.near ? ' (close)' : ''}</span>)}
+                        </li>
+                      ))}
+                      {count > worst.length && <li className="text-xs text-slate-500">and {count - worst.length} more</li>}
+                    </ul>
+                  )}
+                </div>
+                <Pill tone={LOOK[state].tone}>{LOOK[state].label}{count > 1 && state !== 'clear' ? ` (${count})` : ''}</Pill>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+    </div>
+  );
+}
+
+function StateIcon({ state }: { state: State }) {
+  const cls = 'w-5 h-5 shrink-0 mt-0.5';
+  if (state === 'breach') return <ShieldAlert className={`${cls} text-red-400`} />;
+  if (state === 'approaching') return <Gauge className={`${cls} text-amber-400`} />;
+  if (state === 'unknown') return <CircleHelp className={`${cls} text-slate-500`} />;
+  return <CheckCircle2 className={`${cls} text-emerald-400`} />;
+}

@@ -19,7 +19,7 @@ const ENTITY: Record<string, string> = {
 };
 const FIELD: Record<string, string> = {
   base_currency: 'Reporting currency', fiscal_year_start_month: 'Financial year start', lot_method: 'Cost method',
-  borrowing_limit_pct: 'Borrowing limit %', concentration_limit_pct: 'Concentration limit %', four_eyes: 'Second approval',
+  borrowing_limit_pct: 'Borrowing limit %', concentration_limit_pct: 'Concentration limit %', four_eyes: 'Second approval', borrowing_measure: 'Borrowing limit applies to', warn_at_pct: 'Early warning %',
   benchmark_symbol: 'Benchmark', name: 'Name', description: 'Description', target_weight_pct: 'Target %', status: 'Status',
   quantity: 'Quantity', unit_cost: 'Unit cost', asset_class: 'Asset class', risk_level: 'Risk level', investment_type: 'Investment type',
   permission: 'Permission', fund_id: 'Fund', decision: 'Decision', reason: 'Reason', risk_free_rate_pct: 'Cash rate %',
