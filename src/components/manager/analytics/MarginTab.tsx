@@ -1,19 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { AlertTriangle, Banknote, CheckCircle2, Info, Landmark, Loader2, Lock, TrendingDown, Wallet } from 'lucide-react';
 import { formatCurrency } from '../../../lib/format';
 import { fallToBreach, marginNow, scenario, type Ratio } from '../../../lib/margin';
-import { loadUnderlyings, optionExposure, type UnderlyingSeries } from '../../../lib/optionExposure';
-import { isOption } from '../../../lib/fundValuation';
+import type { OptionState } from '../../../lib/useOptionExposure';
 import type { Balance } from '../../../lib/exposure';
 import type { FundHolding } from '../../../lib/analytics';
 import { Stat } from '../history/useFunds';
 import { Empty, Pill, Section, day, input } from '../onboarding/ui';
 
 interface Props {
-  holdings: FundHolding[]; balance: Balance | null; limitPct: number; currency: string; canStress: boolean; provisional: boolean;
+  holdings: FundHolding[]; balance: Balance | null; limitPct: number; currency: string; canStress: boolean; provisional: boolean; optionState: OptionState;
 }
-
-type Underlying = { status: 'none' } | { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; series: UnderlyingSeries; errors: Record<string, string> };
 
 const PRESETS = [0.1, 0.2, 0.3, 0.4, 0.5];
 const pctText = (v: number, dp = 2) => `${(v * 100).toFixed(dp)}%`;
@@ -23,22 +20,9 @@ function RatioCell({ r }: { r: Ratio }) {
   return <span className={r.breach ? 'text-red-300 font-medium' : 'text-slate-100'}>{pctText(r.value)}</span>;
 }
 
-export default function MarginTab({ holdings, balance, limitPct, currency, canStress, provisional }: Props) {
+export default function MarginTab({ holdings, balance, limitPct, currency, canStress, provisional, optionState: und }: Props) {
   const money = (v: number) => formatCurrency(v, currency, 0);
-  const asOf = balance?.asOf ?? '';
-  const optionKey = useMemo(() => holdings.filter((h) => isOption(h.assetCategory, h.symbol)).map((h) => h.symbol).sort().join('|'), [holdings]);
-  const [und, setUnd] = useState<Underlying>({ status: 'none' });
-  useEffect(() => {
-    if (!optionKey || !asOf || !canStress) { setUnd({ status: 'none' }); return; }
-    let live = true;
-    setUnd({ status: 'loading' });
-    loadUnderlyings(holdings, asOf)
-      .then((r) => { if (live) setUnd({ status: 'ready', ...r }); })
-      .catch((e: Error) => { if (live) setUnd({ status: 'error', message: e.message }); });
-    return () => { live = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [optionKey, asOf, canStress]);
-  const options = useMemo(() => (und.status === 'ready' ? optionExposure(holdings, und.series, und.errors) : null), [holdings, und]);
+  const options = und.status === 'ready' ? und.totals : null;
   const [custom, setCustom] = useState('');
 
   const now = useMemo(() => (balance ? marginNow(balance, holdings, limitPct) : null), [balance, holdings, limitPct]);

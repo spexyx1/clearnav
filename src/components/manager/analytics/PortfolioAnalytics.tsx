@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Camera, CheckCircle2, Coins, History, KeyRound, Landmark, Gavel, Layers, LineChart, Loader2, Lock, PieChart, RefreshCw, Scale, ShieldAlert, SlidersHorizontal } from 'lucide-react';
+import { AlertCircle, Camera, CheckCircle2, Coins, History, KeyRound, Landmark, Gavel, Layers, LineChart, Loader2, Lock, PieChart, RefreshCw, Scale, Shield, ShieldAlert, SlidersHorizontal } from 'lucide-react';
 import { supabase } from '../../../lib/supabase';
 import { useAuth } from '../../../lib/auth';
 import { useTenantId } from '../../../lib/useTenantId';
@@ -23,12 +23,15 @@ import DataChecksTab from './DataChecksTab';
 import SnapshotsTab from './SnapshotsTab';
 import MarginTab from './MarginTab';
 import RulesTab from './RulesTab';
+import ProtectionTab from './ProtectionTab';
+import { useOptionExposure } from '../../../lib/useOptionExposure';
+import { assessProtection, loadProtections, protectionFigures, type ProtectionRow } from '../../../lib/protection';
 import { builtinRules, liveRules, loadRules, register, runRules, type BreachReview, type RuleRow } from '../../../lib/rules';
 import { today } from '../onboarding/ui';
 import { applyHolds, detectIssues, heldMonths, loadReviews, statusOf, type Review } from '../../../lib/dataQuality';
 import { buildFigures, loadSnapshots, type Snapshot } from '../../../lib/snapshots';
 
-type Tab = 'performance' | 'gains' | 'exposure' | 'margin' | 'rules' | 'checks' | 'snapshots' | 'allocation' | 'settings' | 'access' | 'history';
+type Tab = 'performance' | 'gains' | 'exposure' | 'margin' | 'rules' | 'protection' | 'checks' | 'snapshots' | 'allocation' | 'settings' | 'access' | 'history';
 type Setup = Awaited<ReturnType<typeof loadAnalyticsSetup>>;
 
 export default function PortfolioAnalytics() {
@@ -46,6 +49,7 @@ export default function PortfolioAnalytics() {
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [ruleRows, setRuleRows] = useState<RuleRow[]>([]);
   const [breachReviews, setBreachReviews] = useState<BreachReview[]>([]);
+  const [protections, setProtections] = useState<ProtectionRow[]>([]);
   const [currency, setCurrency] = useState('USD');
   const [names, setNames] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
@@ -66,8 +70,8 @@ export default function PortfolioAnalytics() {
     try {
       const a = await loadAccess(tenantId, fundId);
       setAccess(a);
-      if (!a.isAdmin && !a.permissions.includes('view_analytics')) { setSetup(null); setHoldings([]); setValuations([]); setFundData(null); setPicks([]); setReviews([]); setSnapshots([]); setRuleRows([]); setBreachReviews([]); return; }
-      const [s, d, staff, fund, p, rv, sn, rl] = await Promise.all([
+      if (!a.isAdmin && !a.permissions.includes('view_analytics')) { setSetup(null); setHoldings([]); setValuations([]); setFundData(null); setPicks([]); setReviews([]); setSnapshots([]); setRuleRows([]); setBreachReviews([]); setProtections([]); return; }
+      const [s, d, staff, fund, p, rv, sn, rl, pr] = await Promise.all([
         loadAnalyticsSetup(fundId),
         loadFundData(fundId),
         supabase.from('staff_accounts').select('auth_user_id, full_name, email').eq('tenant_id', tenantId).not('auth_user_id', 'is', null),
@@ -76,7 +80,9 @@ export default function PortfolioAnalytics() {
         loadReviews(fundId),
         loadSnapshots(fundId),
         loadRules(fundId),
+        loadProtections(fundId),
       ]);
+      setProtections(pr);
       setRuleRows(rl.rules);
       setBreachReviews(rl.reviews);
       setReviews(rv);
@@ -176,10 +182,13 @@ export default function PortfolioAnalytics() {
   };
 
   const builtins = useMemo(() => (setup?.settings ? builtinRules(setup.settings) : []), [setup?.settings]);
+  const optionState = useOptionExposure(shownHoldings, shownBalance?.asOf ?? '');
+  const protectionList = useMemo(() => assessProtection(shownHoldings, protections, optionState.status === 'ready' ? optionState.totals : null, optionState.status === 'loading', today()), [shownHoldings, protections, optionState]);
+  const protection = useMemo(() => protectionFigures(protectionList), [protectionList]);
   const ruleResults = useMemo(() => (balance && setup ? runRules([...builtins, ...liveRules(ruleRows)], {
     balance, holdings, allocations: setup.allocations, strategies: setup.strategies, groupings: setup.groupings,
-    borrowingLimitPct: setup.settings?.borrowing_limit_pct ?? 25,
-  }) : []), [balance, holdings, setup, builtins, ruleRows]);
+    borrowingLimitPct: setup.settings?.borrowing_limit_pct ?? 25, protection,
+  }) : []), [balance, holdings, setup, builtins, ruleRows, protection]);
   const breachEntries = useMemo(() => register(ruleResults, breachReviews, balance?.asOf ?? today(), today()), [ruleResults, breachReviews, balance?.asOf]);
   const openBreaches = breachEntries.filter((e) => e.flag !== 'cleared' && (e.status === 'new' || e.status === 'acknowledged' || e.status === 'investigating')).length;
 
@@ -188,6 +197,13 @@ export default function PortfolioAnalytics() {
     if (!fundId) return;
     try { const r = await loadRules(fundId); setRuleRows(r.rules); setBreachReviews(r.reviews); } catch (e) { console.error('rules refresh failed', e); setError('Saved, but the screen could not refresh. Please reload.'); }
   };
+
+  const protectionChanged = async (msg: string) => {
+    setMessage(msg);
+    if (!fundId) return;
+    try { setProtections(await loadProtections(fundId)); } catch (e) { console.error('protection refresh failed', e); setError('Saved, but the screen could not refresh. Please reload.'); }
+  };
+  const unprotected = protectionList.filter((p) => p.stop === 'no' && p.hedge === 'no').length;
 
   const picksChanged = async (msg: string) => {
     setMessage(msg);
@@ -201,13 +217,14 @@ export default function PortfolioAnalytics() {
     { id: 'exposure' as const, label: 'Allocation & exposure', icon: Scale },
     { id: 'margin' as const, label: 'Margin & stress', icon: Landmark },
     { id: 'rules' as const, label: openBreaches ? `Rules & breaches (${openBreaches})` : 'Rules & breaches', icon: Gavel },
+    { id: 'protection' as const, label: unprotected ? `Stops & hedges (${unprotected} bare)` : 'Stops & hedges', icon: Shield },
     { id: 'checks' as const, label: held.size ? `Data checks (${held.size} held)` : 'Data checks', icon: ShieldAlert },
     { id: 'snapshots' as const, label: 'Snapshots', icon: Camera },
     { id: 'allocation' as const, label: 'Strategies & splits', icon: PieChart },
     { id: 'settings' as const, label: 'Settings', icon: SlidersHorizontal },
     ...(access?.isAdmin ? [{ id: 'access' as const, label: 'Team access', icon: KeyRound }] : []),
     { id: 'history' as const, label: 'Change history', icon: History },
-  ], [access?.isAdmin, held.size, openBreaches]);
+  ], [access?.isAdmin, held.size, openBreaches, unprotected]);
 
   const locked = access && !access.isAdmin && !access.permissions.includes('view_analytics');
 
@@ -289,7 +306,12 @@ export default function PortfolioAnalytics() {
             )}
             {tab === 'margin' && (
               <MarginTab holdings={shownHoldings} balance={shownBalance} limitPct={setup.settings?.borrowing_limit_pct ?? 25} currency={shownCcy}
-                canStress={can('run_stress_tests')} provisional={!!months.length && held.has(months[months.length - 1].month)} />
+                canStress={can('run_stress_tests')} provisional={!!months.length && held.has(months[months.length - 1].month)} optionState={optionState} />
+            )}
+            {tab === 'protection' && (
+              <ProtectionTab list={protectionList} rows={protections} optionState={optionState} currency={shownCcy} asOf={balance?.asOf ?? ''}
+                tenantId={tenantId} fundId={fundId} userId={user.id} fourEyes={!!setup.settings?.four_eyes}
+                canRecord={can('edit_rules')} canVerify={can('approve_rules_limits')} names={names} onChanged={protectionChanged} />
             )}
             {tab === 'rules' && (
               <RulesTab rules={ruleRows} builtins={builtins} results={ruleResults} entries={breachEntries} tenantId={tenantId} fundId={fundId} userId={user.id}

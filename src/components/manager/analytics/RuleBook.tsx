@@ -162,7 +162,7 @@ function RuleEditor({ base, onClose, onSave }: {
   const [error, setError] = useState('');
   const scopes = new Set(rows.map((r) => METRICS[r.metric].scope));
   const mixed = scopes.has('holding') && scopes.has('strategy');
-  const numbersOk = rows.every((r) => r.value.trim() !== '' && Number.isFinite(Number(r.value)) && Math.abs(Number(r.value)) <= 1000);
+  const numbersOk = rows.every((r) => r.value.trim() !== '' && Number.isFinite(Number(r.value)) && Math.abs(Number(r.value)) <= 1000 && (r.metric !== 'holding.has_stop' || ['0', '1'].includes(r.value.trim())));
   const valid = name.trim().length >= 3 && rows.length >= 1 && rows.length <= 5 && numbersOk && !mixed;
   const set = (i: number, patch: Partial<(typeof rows)[number]>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
@@ -188,7 +188,7 @@ function RuleEditor({ base, onClose, onSave }: {
                 {(Object.keys(OPS) as Op[]).map((o) => <option key={o} value={o}>{OPS[o]}</option>)}
               </select>
               <div className="flex gap-2">
-                <input className={`${input} sm:w-24`} inputMode="decimal" value={r.value} onChange={(e) => set(i, { value: e.target.value })} placeholder={r.metric === 'strategy.drift_pct' ? 'points' : '%'} aria-label="Value" />
+                <input className={`${input} sm:w-24`} inputMode="decimal" value={r.value} onChange={(e) => set(i, { value: e.target.value })} placeholder={r.metric === 'strategy.drift_pct' ? 'points' : r.metric === 'holding.has_stop' ? '0 or 1' : '%'} aria-label="Value" />
                 <button onClick={() => setRows(rows.filter((_, j) => j !== i))} disabled={rows.length === 1} aria-label="Remove condition" className="p-2 rounded-lg text-slate-400 hover:text-red-300 hover:bg-slate-800 disabled:opacity-30 transition">
                   <Trash2 className="w-4 h-4" />
                 </button>

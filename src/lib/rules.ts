@@ -2,12 +2,13 @@ import { supabase } from './supabase';
 import { byGrouping, byStrategy, exposureOf, type Balance } from './exposure';
 import { marginNow } from './margin';
 import type { Allocation, FundHolding, Grouping, Settings, Strategy } from './analytics';
+import type { ProtectionFigures } from './protection';
 
 export type Op = '>' | '>=' | '<' | '<=';
 export type Metric =
   | 'fund.loan_to_nlv_pct' | 'fund.loan_to_aum_pct' | 'fund.gross_exposure_pct' | 'fund.net_exposure_pct'
   | 'fund.cash_pct' | 'fund.unclassified_pct' | 'fund.unallocated_pct'
-  | 'holding.weight_pct' | 'strategy.weight_pct' | 'strategy.drift_pct';
+  | 'holding.weight_pct' | 'holding.has_stop' | 'holding.hedge_cover_pct' | 'strategy.weight_pct' | 'strategy.drift_pct';
 
 export interface Condition { metric: Metric; op: Op; value: number }
 
@@ -39,14 +40,17 @@ export const METRICS: Record<Metric, { label: string; scope: 'fund' | 'holding' 
   'fund.unclassified_pct': { label: 'Unclassified holdings % of fund value', scope: 'fund' },
   'fund.unallocated_pct': { label: 'Holdings not split to a strategy % of fund value', scope: 'fund' },
   'holding.weight_pct': { label: 'Single holding % of fund value', scope: 'holding' },
+  'holding.has_stop': { label: 'Holding has a checked stop (1 = yes, 0 = no)', scope: 'holding' },
+  'holding.hedge_cover_pct': { label: 'Holding % covered by checked hedges', scope: 'holding' },
   'strategy.weight_pct': { label: 'Strategy % of fund value', scope: 'strategy' },
   'strategy.drift_pct': { label: 'Strategy distance from target (points)', scope: 'strategy' },
 };
 
 export const OPS: Record<Op, string> = { '>': 'above', '>=': 'at or above', '<': 'below', '<=': 'at or below' };
 
-const unit = (m: Metric) => (m === 'strategy.drift_pct' ? ' points' : '%');
-export const fmtMetric = (m: Metric, v: number | null) => (v == null ? 'Unknown' : `${v.toFixed(2)}${unit(m)}`);
+const unit = (m: Metric) => (m === 'strategy.drift_pct' ? ' points' : m === 'holding.has_stop' ? '' : '%');
+export const fmtMetric = (m: Metric, v: number | null) => (v == null ? 'Unknown' : m === 'holding.has_stop' ? (v >= 1 ? 'Yes' : 'No') : `${v.toFixed(2)}${unit(m)}`);
+const PROTECTION_METRICS: Metric[] = ['holding.has_stop', 'holding.hedge_cover_pct'];
 export const conditionText = (c: { metric: Metric; op: Op; value: number }) => `${METRICS[c.metric].label} ${OPS[c.op]} ${c.value}${unit(c.metric)}`;
 
 export const STATUS_LABELS = {
@@ -68,7 +72,7 @@ export function liveRules(rows: RuleRow[]): LiveRule[] {
   return rows.filter((r) => r.status === 'active').map((r) => ({ key: r.rule_key, ruleId: r.id, version: r.version, builtin: false, name: r.name, severity: r.severity, conditions: r.conditions }));
 }
 
-interface Inputs { balance: Balance; holdings: FundHolding[]; allocations: Allocation[]; strategies: Strategy[]; groupings: Grouping[]; borrowingLimitPct: number }
+interface Inputs { balance: Balance; holdings: FundHolding[]; allocations: Allocation[]; strategies: Strategy[]; groupings: Grouping[]; borrowingLimitPct: number; protection: Map<string, ProtectionFigures> }
 
 interface Measures { fund: Partial<Record<Metric, number | null>>; holding: Map<string, number | null>; strategy: Map<string, { label: string; weight: number | null; drift: number | null }> }
 
@@ -126,7 +130,12 @@ export function runRules(rules: LiveRule[], i: Inputs): Result[] {
     const fundValue = (m: Metric) => ms.fund[m] ?? null;
     if (scope === 'fund') out.push(evaluate(rule, 'fund', 'Whole fund', fundValue));
     else if (scope === 'holding') {
-      for (const [sym, w] of ms.holding) out.push(evaluate(rule, sym, sym, (m) => (m === 'holding.weight_pct' ? w : fundValue(m))));
+      const needsProtection = rule.conditions.some((c) => PROTECTION_METRICS.includes(c.metric));
+      for (const [sym, w] of ms.holding) {
+        const p = i.protection.get(sym);
+        if (needsProtection && !p) continue;
+        out.push(evaluate(rule, sym, sym, (m) => (m === 'holding.weight_pct' ? w : m === 'holding.has_stop' ? p?.hasStop ?? null : m === 'holding.hedge_cover_pct' ? p?.hedgeCover ?? null : fundValue(m))));
+      }
     } else {
       for (const [id, s] of ms.strategy) out.push(evaluate(rule, id, s.label, (m) => (m === 'strategy.weight_pct' ? s.weight : m === 'strategy.drift_pct' ? s.drift : fundValue(m))));
     }
@@ -187,18 +196,18 @@ const friendly = (e: { message?: string; code?: string } | null) => {
   return 'The change could not be saved. Please try again.';
 };
 
-async function rpc(name: string, args: Record<string, unknown>) {
+export async function analyticsRpc(name: string, args: Record<string, unknown>) {
   const { error } = await supabase.rpc(name, args);
   const msg = friendly(error);
   if (msg) { console.error(`${name} failed`, error); throw new Error(msg); }
 }
 
 export const proposeRule = (tenantId: string, fundId: string, ruleKey: string | null, name: string, description: string, conditions: Condition[], severity: 'breach' | 'warning') =>
-  rpc('analytics_propose_rule', { p_tenant: tenantId, p_fund: fundId, p_rule_key: ruleKey, p_name: name, p_description: description, p_conditions: conditions, p_severity: severity });
+  analyticsRpc('analytics_propose_rule', { p_tenant: tenantId, p_fund: fundId, p_rule_key: ruleKey, p_name: name, p_description: description, p_conditions: conditions, p_severity: severity });
 
-export const decideRule = (id: string, approve: boolean, note: string) => rpc('analytics_decide_rule', { p_id: id, p_approve: approve, p_note: note });
+export const decideRule = (id: string, approve: boolean, note: string) => analyticsRpc('analytics_decide_rule', { p_id: id, p_approve: approve, p_note: note });
 
-export const retireRule = (id: string, note: string) => rpc('analytics_retire_rule', { p_id: id, p_note: note });
+export const retireRule = (id: string, note: string) => analyticsRpc('analytics_retire_rule', { p_id: id, p_note: note });
 
 export const setBreachStatus = (tenantId: string, fundId: string, key: string, status: RegisterStatus, note: string, until: string | null) =>
-  rpc('analytics_set_breach_status', { p_tenant: tenantId, p_fund: fundId, p_key: key, p_status: status, p_note: note, p_until: until });
+  analyticsRpc('analytics_set_breach_status', { p_tenant: tenantId, p_fund: fundId, p_key: key, p_status: status, p_note: note, p_until: until });

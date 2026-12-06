@@ -15,6 +15,7 @@ const ENTITY: Record<string, string> = {
   analytics_snapshots: 'Snapshot',
   analytics_rules: 'Rule',
   analytics_breach_reviews: 'Breach review',
+  analytics_protections: 'Protection',
 };
 const FIELD: Record<string, string> = {
   base_currency: 'Reporting currency', fiscal_year_start_month: 'Financial year start', lot_method: 'Cost method',
@@ -23,8 +24,9 @@ const FIELD: Record<string, string> = {
   quantity: 'Quantity', unit_cost: 'Unit cost', asset_class: 'Asset class', risk_level: 'Risk level', investment_type: 'Investment type',
   permission: 'Permission', fund_id: 'Fund', decision: 'Decision', reason: 'Reason', risk_free_rate_pct: 'Cash rate %',
   note: 'Note', exception_until: 'Exception ends', severity: 'Severity', conditions: 'Conditions', decision_note: 'Decision note', version: 'Version',
+  stop_price: 'Stop price', cover_pct: 'Cover %', instrument: 'Hedge', evidence: 'How it was checked', end_note: 'Why it ended', verified_at: 'Checked on', ended_at: 'Ended on', kind: 'Type',
 };
-const SKIP = new Set(['id', 'tenant_id', 'updated_at', 'updated_by', 'created_at', 'granted_at', 'granted_by', 'is_default', 'sort_order', 'decided_at', 'decided_by', 'rule_key', 'created_by', 'breach_key']);
+const SKIP = new Set(['id', 'tenant_id', 'updated_at', 'updated_by', 'created_at', 'granted_at', 'granted_by', 'is_default', 'sort_order', 'decided_at', 'decided_by', 'rule_key', 'created_by', 'breach_key', 'verified_by', 'ended_by']);
 const PERM_LABEL = Object.fromEntries(PERMISSIONS.map((p) => [p.key, p.label]));
 const show = (v: unknown) => (v === null || v === undefined || v === '' ? 'blank' : typeof v === 'boolean' ? (v ? 'on' : 'off') : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
@@ -53,7 +55,8 @@ export default function AuditTab({ tenantId, fundId, strategies, names }: { tena
       : r.entity === 'analytics_dq_reviews' ? `${String(row.issue_key ?? '').split('|').slice(0, 2).join(' ').replace(/_/g, ' ')} (${row.decision === 'released' ? 'released' : 'confirmed wrong'})`
       : r.entity === 'analytics_snapshots' ? `up to ${row.as_of_month} in ${row.currency}`
       : r.entity === 'analytics_rules' ? `"${row.name}" version ${row.version}`
-      : r.entity === 'analytics_breach_reviews' ? `${String(row.breach_key ?? '').startsWith('builtin:') ? String(row.breach_key).split('|')[0].slice(8).replace(/_/g, ' ') : 'custom rule'} for ${String(row.breach_key ?? '').split('|').slice(1).join('|')}` : '';
+      : r.entity === 'analytics_breach_reviews' ? `${String(row.breach_key ?? '').startsWith('builtin:') ? String(row.breach_key).split('|')[0].slice(8).replace(/_/g, ' ') : 'custom rule'} for ${String(row.breach_key ?? '').split('|').slice(1).join('|')}`
+      : r.entity === 'analytics_protections' ? `${row.symbol} ${row.kind}` : '';
     const verb = r.entity === 'analytics_permissions'
       ? r.action === 'insert' ? 'Granted' : r.action === 'delete' ? 'Removed' : 'Changed'
       : r.action === 'insert' ? 'Added' : r.action === 'delete' ? 'Removed' : 'Changed';
@@ -63,7 +66,8 @@ export default function AuditTab({ tenantId, fundId, strategies, names }: { tena
       : r.action === 'insert' && r.entity === 'holding_strategy_allocations' ? [`Quantity: ${show(row.quantity)}`]
       : r.action === 'insert' && r.entity === 'analytics_dq_reviews' ? [`Reason: ${show(row.reason)}`]
       : r.action === 'insert' && r.entity === 'analytics_breach_reviews' ? [`Status: ${show(row.status)}`, `Note: ${show(row.note)}`, ...(row.exception_until ? [`Exception ends: ${row.exception_until}`] : [])]
-      : r.action === 'insert' && r.entity === 'analytics_rules' ? [`Status: ${show(row.status)}`] : [];
+      : r.action === 'insert' && r.entity === 'analytics_rules' ? [`Status: ${show(row.status)}`]
+      : r.action === 'insert' && r.entity === 'analytics_protections' ? [row.kind === 'stop' ? `Stop price: ${show(row.stop_price)}` : `Hedge: ${show(row.instrument)}, ${show(row.cover_pct)}% cover`] : [];
     return { title: `${verb} ${subject}`.trim(), changes };
   }
 
